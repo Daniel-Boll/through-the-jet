@@ -203,6 +203,39 @@
  #ui .tools{right:12px;top:calc(10px + var(--st))}
  #ui table .t2{display:none}
 }
+
+/* Integrated mission computer details and flight HUD. These are deliberately
+   square, quiet readouts that sit in the same phosphor language as the HMD. */
+#ui .mission-spec{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:22px;padding:10px 0;border-top:1px solid rgba(116,227,154,.22);border-bottom:1px solid rgba(116,227,154,.15);font:400 10px/1.25 var(--m);letter-spacing:.08em;color:#b4c3ba}
+#ui .mission-spec span{display:grid;gap:4px}
+#ui .mission-spec b{font-size:9px;color:var(--hmd);font-weight:400;letter-spacing:.16em}
+#ui .flight-frame{position:absolute;inset:22px 22px 22px;pointer-events:none;opacity:.42;z-index:1;border:1px solid rgba(140,224,173,.16)}
+#ui .frame-kicker,#ui .frame-right{position:absolute;top:-6px;padding:0 7px;background:rgba(7,11,12,.5);font:400 9px/1 var(--m);letter-spacing:.16em;color:rgba(194,222,204,.75)}
+#ui .frame-kicker{left:12px}.frame-right{right:12px}.frame-right i{display:inline-block;width:5px;height:5px;margin-left:7px;border-radius:50%;background:var(--hmd);box-shadow:0 0 6px var(--hmd)}
+#ui .frame-corner{position:absolute;width:12px;height:12px;border-color:rgba(116,227,154,.8);border-style:solid}
+#ui .frame-corner.tl{left:-1px;top:-1px;border-width:2px 0 0 2px}.frame-corner.tr{right:-1px;top:-1px;border-width:2px 2px 0 0}.frame-corner.bl{left:-1px;bottom:-1px;border-width:0 0 2px 2px}.frame-corner.br{right:-1px;bottom:-1px;border-width:0 2px 2px 0}
+#ui .flight-readout{position:absolute;right:calc(34px + var(--sr));top:calc(50% - 58px);display:grid;grid-template-columns:auto auto;gap:5px 13px;padding:9px 11px;border-left:1px solid rgba(116,227,154,.4);font:400 9px/1 var(--m);letter-spacing:.12em;color:rgba(194,222,204,.75);z-index:2}
+#ui .flight-readout b{font-weight:400;color:var(--hmd)}
+#ui .mid{background:linear-gradient(90deg,rgba(5,10,11,.88),rgba(5,10,11,.66) 34%,rgba(5,10,11,.16) 72%,transparent);}
+#ui .mid>div{position:relative}
+#ui .mid>div::before{content:"";position:absolute;left:calc(5vw - 18px);top:-26px;width:8px;height:8px;border-left:1px solid var(--hmd);border-top:1px solid var(--hmd);opacity:.8}
+#ui .mid-kicker{display:block;margin-bottom:14px;font:400 10px/1 var(--m);letter-spacing:.18em;color:var(--hmd)}
+#ui .mid-kicker.danger{color:var(--red)}
+#ui .mid-meta{display:flex;gap:22px;margin-top:18px;font:400 10px/1 var(--m);letter-spacing:.08em;color:var(--cool)}
+#ui .mid-meta b{display:block;margin-top:6px;color:var(--hmd);font-weight:400}
+#ui .mid .menu{margin-top:24px}
+#ui .obj{border-left:2px solid var(--hmd);border-radius:0;background:rgba(7,13,14,.46);box-shadow:inset 0 0 18px rgba(116,227,154,.035)}
+#ui .chip{border-radius:0!important;border-left:1px solid rgba(116,227,154,.55);font:400 11px/1 var(--m);letter-spacing:.06em}
+#ui .tools{z-index:3}.chips{z-index:3}
+#ui .touch .tb{border-radius:0!important;border-color:rgba(116,227,154,.5);font-family:var(--m)}
+#ui .toasts .toast{border-left:2px solid var(--amber);border-radius:0;background:rgba(7,13,14,.86);font:400 12px/1.4 var(--m);letter-spacing:.03em}
+@media (max-width:640px){
+ #ui .mission-spec{gap:8px;font-size:9px}
+ #ui .flight-frame{inset:12px 12px 12px}
+ #ui .flight-readout{right:20px;top:28%}
+ #ui .mid>div::before{left:2px}
+ #ui .mid-meta{gap:14px;font-size:9px}
+}
 @media (max-height:520px) and (min-width:641px){
  #ui .title{background:linear-gradient(90deg,rgba(9,11,11,.8),rgba(9,11,11,.62));align-items:center}
  #ui .col{box-sizing:border-box!important;width:100%;padding:16px calc(28px + var(--sr)) 16px calc(28px + var(--sl));grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px 44px;align-items:end}
