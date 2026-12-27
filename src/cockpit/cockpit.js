@@ -41,7 +41,7 @@ export function create(ctx) {
     pilot.pose(B, st, dt);
     U.uB2W.value.copy(a.quat); qi.copy(a.quat).invert(); glass.userData.u.uKeyB.value.copy(ctx.U.uKeyDir.value).applyQuaternion(qi);
     // displays dim automatically at night; flood and legends come up
-    const disp = Math.exp(Math.log(.72) * (1 - n) + Math.log(.034) * n), ev = Math.min(1, n * 1.4); smat.userData.u.uDisp.value = glass.userData.u.uDisp.value = disp;
+    const disp = Math.exp(Math.log(.72) * (1 - n) + Math.log(.034) * n), ev = Math.min(1, n * 1.4); smat.userData.u.uDisp.value = disp; glass.userData.u.uDisp.value = ctx.game.state === 'menu' || ctx.game.state === 'paused' ? disp * .035 : disp;
     U.uGlow.value.setRGB(.20, .40, .42).multiplyScalar(disp * .55); U.uFlood.value.setRGB(.52, 1, .66).multiplyScalar(.0052 * ev); U.uLegend.value.setRGB(.50, 1, .60).multiplyScalar(.030 * ev);
     U.uGear.value.w = moving ? 1.1 * (disp + .06) : .0;
   }

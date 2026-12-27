@@ -1,1 +1,83 @@
+<style>
+  #boot-veil{position:fixed;inset:0;z-index:20;overflow:hidden;pointer-events:none;background:#030507;color:#eef4ef;font:400 34px/1 B612Embedded,B612,system-ui,sans-serif;transition:opacity .4s ease}
+  #boot-veil.fade{opacity:0}
+  #boot-veil .v-shield{position:absolute;inset:0;width:100%;height:100%}
+  #boot-veil .v-shield path{fill:#07090b;stroke:#6b5a4e;stroke-width:1.5}
+  #boot-veil .v-glass{position:absolute;left:0;top:0;width:2560px;height:1024px;transform-origin:0 0}
+  #boot-veil .v-glass>svg{position:absolute;overflow:visible;fill:none;stroke:#6f7b80;stroke-width:calc(1.5px*var(--px))}
+  #boot-veil .v-screen{fill:#050a0f}
+  #boot-veil .v-strip,#boot-veil .v-portal{opacity:0;transition:opacity .5s ease}
+  #boot-veil.s1 .v-strip,#boot-veil.s2 .v-portal{opacity:1}
+  #boot-veil .v-jet,#boot-veil .v-wipe,#boot-veil .v-jet svg{position:absolute;overflow:hidden}
+  #boot-veil .v-wipe,#boot-veil .v-jet svg{inset:0;width:100%;height:100%;fill:none;stroke:#46545a;stroke-width:calc(1.25px*var(--unit));stroke-linejoin:round}
+  #boot-veil .v-wipe{transform:translateY(-100%)}
+  #boot-veil .v-wipe svg{transform:translateY(100%);stroke:#8fe6ea;stroke-width:calc(2px*var(--unit))}
+  #boot-veil .v-wipe,#boot-veil .v-wipe svg{transition:transform .8s linear}
+  #boot-veil text{fill:#eef4ef;stroke:none;font-size:34px}
+  #boot-veil .v-title{font-size:96px;font-weight:700}
+  #boot-veil .v-step{fill:#cdd6d4}
+  #boot-veil.up .v-title{font-size:60px}
+  #boot-veil.up .v-step{font-size:27px}
+  #boot-veil.fade .v-step,#boot-veil.fade .v-jet{opacity:0;transition:opacity .12s ease}
+  @media (prefers-reduced-motion:reduce){#boot-veil .v-strip,#boot-veil .v-portal,#boot-veil .v-wipe,#boot-veil .v-wipe svg{transition:none}}
+  #boot-error{position:fixed;inset:0;z-index:30;padding:12vh 10vw;background:#05070a;color:#eef4ef;font:24px/1.45 B612Embedded,B612,system-ui,sans-serif}
+  #boot-error h1{font-size:clamp(42px,7vw,96px);margin:0 0 24px;font-weight:700}
+  #boot-error p{max-width:34em;margin:0 0 32px}
+  #boot-error button{font:inherit;color:#19e6f0;background:transparent;border:2px solid #5d666c;padding:12px 24px;min-height:56px;cursor:pointer}
+  #boot-error button:focus-visible{outline:3px solid #f2f5f5;outline-offset:4px}
+</style>
+<div id="boot-veil" role="status">
+  <svg class="v-shield" aria-hidden="true"><path/></svg>
+  <div class="v-glass">
+    <svg width="2560" height="1024" aria-hidden="true"><rect class="v-screen" width="2560" height="1024"/><path class="v-strip" d="M0 144H2560"/><path class="v-portal" d="M1920 144V1024M1920 776H2560M2240 776V1024"/></svg>
+    <svg width="2560" height="1024"><text class="v-title">Through the jet</text><text class="v-step">Shaping the terrain</text></svg>
+  </div>
+  <div class="v-jet"><svg viewBox="-6 -.5 12 16.7" aria-hidden="true"><path d="M0 0L0.5 1.1L0.92 2.7L1.5 4.2L1.7 6.2L5.35 10.2L5.35 11.25L1.95 12.05L1.85 12.6L3.45 14.1L3.45 14.95L1.5 15.6L1.12 14.7L0.72 15.7L0 15.7L-0.72 15.7L-1.12 14.7L-1.5 15.6L-3.45 14.95L-3.45 14.1L-1.85 12.6L-1.95 12.05L-5.35 11.25L-5.35 10.2L-1.7 6.2L-1.5 4.2L-0.92 2.7L-0.5 1.1Z"/></svg><div class="v-wipe"><svg viewBox="-6 -.5 12 16.7" aria-hidden="true"><path d="M0 0L0.5 1.1L0.92 2.7L1.5 4.2L1.7 6.2L5.35 10.2L5.35 11.25L1.95 12.05L1.85 12.6L3.45 14.1L3.45 14.95L1.5 15.6L1.12 14.7L0.72 15.7L0 15.7L-0.72 15.7L-1.12 14.7L-1.5 15.6L-3.45 14.95L-3.45 14.1L-1.85 12.6L-1.95 12.05L-5.35 11.25L-5.35 10.2L-1.7 6.2L-1.5 4.2L-0.92 2.7L-0.5 1.1Z"/></svg></div></div>
+</div>
+<script>
+// The first picture: outlines of the real cockpit, shown while the game is built. It stands before the game script, so it is
+// on screen at once. The framing below is src/ui/framing.js in small, with the measured display corners and glareshield edge;
+// tests/ui-veil.mjs compares it with the live camera.
+window.__veil = (() => {
+  const veil = document.getElementById('boot-veil'), $ = s => veil.querySelector(s), glass = $('.v-glass'), title = $('.v-title'), step = $('.v-step'), wipe = $('.v-wipe'), wiped = wipe.firstElementChild;
+  const BL = [-.254, -.3889, -.50093], TR = [.254, -.19795, -.57042], EDGE = [[-0.3472,-0.2429,-0.53],[-0.3211,-0.2109,-0.538],[-0.2972,-0.1848,-0.547],[-0.2761,-0.1699,-0.5575],[-0.2604,-0.1639,-0.5781],[-0.2471,-0.1614,-0.6078],[-0.2379,-0.1631,-0.6542],[-0.2213,-0.1643,-0.6873],[-0.1965,-0.1617,-0.6993],[-0.172,-0.1619,-0.7157],[-0.1445,-0.1617,-0.7225],[-0.1164,-0.1614,-0.728],[-0.0885,-0.1622,-0.7387],[-0.0592,-0.1631,-0.7402],[-0.0295,-0.1628,-0.7383],[-0.0245,-0.152,-0.69],[-0.0245,-0.1405,-0.68],[0.0245,-0.1405,-0.68],[0.0245,-0.152,-0.69],[0.0295,-0.1628,-0.7383],[0.0592,-0.1631,-0.7402],[0.0885,-0.1622,-0.7387],[0.1164,-0.1614,-0.728],[0.1445,-0.1617,-0.7225],[0.172,-0.1619,-0.7157],[0.1965,-0.1617,-0.6993],[0.2213,-0.1643,-0.6873],[0.2379,-0.1631,-0.6542],[0.2471,-0.1614,-0.6078],[0.2604,-0.1639,-0.5781],[0.2761,-0.1699,-0.5575],[0.2972,-0.1848,-0.547],[0.3211,-0.2109,-0.538],[0.3472,-0.2429,-0.53]];
+  const at = (u, v) => [BL[0] + (TR[0] - BL[0]) * u / 2560, TR[1] + (BL[1] - TR[1]) * v / 1024, TR[2] + (BL[2] - TR[2]) * v / 1024];
+  const lim = (n, a, b) => Math.max(a, Math.min(b, n)), RAD = Math.PI / 180;
+  function solve(w, h) {
+    const up = w < 600, r = up ? [0, 128, 640, 896] : [0, 0, 2560, 1024], ah = h - 24, aw = w - 24;
+    const tw = up ? w * .94 : Math.min(aw * .9, ah * .72 * 2.5), th = tw * r[3] / r[2], cx = w / 2, cy = h - 12 - ah * (up ? .045 : .042) - th / 2;
+    const s = { x: up ? -.22 : 0, yaw: 0, pitch: -.4, fov: 46 }, quad = [at(r[0], r[1]), at(r[0] + r[2], r[1]), at(r[0] + r[2], r[1] + r[3]), at(r[0], r[1] + r[3])];
+    // clip-space x, y and w of a point (k = 1) or a direction (k = 0)
+    const clip = (p, k = 1) => { const X = p[0] - s.x * k, c = Math.cos(s.yaw), n = Math.sin(s.yaw), a = X * c - p[2] * n, b = X * n + p[2] * c, e = Math.cos(s.pitch), g = Math.sin(s.pitch), f = 1 / Math.tan(s.fov * RAD / 2); return [a * f * h / w, (p[1] * e + b * g) * f, p[1] * g - b * e]; };
+    const px = p => { const [a, b, c] = clip(p); return [(a / c + 1) * w / 2, (1 - b / c) * h / 2]; };
+    const box = () => { const q = quad.map(px), xs = q.map(p => p[0]), ys = q.map(p => p[1]), x = Math.min(...xs), y = Math.min(...ys), W = Math.max(...xs) - x, H = Math.max(...ys) - y; return [x + W / 2, y + H / 2, W, H]; };
+    for (let i = 0; i < 18; i++) {
+      const m = box(), ex = cx - m[0], ey = cy - m[1]; if (Math.abs(ex) < 1 && Math.abs(ey) < 1 && Math.abs(m[2] - tw) < 2 && Math.abs(m[3] - th) < 2) break;
+      const der = (key, k) => { const old = s[key]; s[key] = old + 1e-3; const q = box(); s[key] = old; return (q[k] - m[k]) / 1e-3; };
+      const dx = der('yaw', 0), dy = der('pitch', 1), dw = der('fov', 2);
+      s.yaw = lim(s.yaw + (Math.abs(dx) > 1 ? lim(ex / dx, -.1, .1) : 0), -55 * RAD, 55 * RAD); s.pitch = lim(s.pitch + (Math.abs(dy) > 1 ? lim(ey / dy, -.1, .1) : 0), -65 * RAD, 65 * RAD);
+      if (Math.abs(dw) > 1) s.fov += lim((tw - m[2]) / dw, -8, 8); s.fov = lim(s.fov, up ? 24 : 22, 110);
+    }
+    const o = at(0, 0), ux = at(1, 0).map((n, i) => n - o[i]), uy = at(0, 1).map((n, i) => n - o[i]), col = (p, k) => { const [a, b, c] = clip(p, k); return [(a + c) * w / 2, (c - b) * h / 2, 0, c]; };
+    return { matrix: `matrix3d(${[...col(ux, 0), ...col(uy, 0), 0, 0, 1, 0, ...col(o, 1)].map(n => n.toFixed(9)).join(',')})`, edge: EDGE.map(px), jet: up ? [px(at(320, 336)), px(at(320, 960))] : [px(at(960, 352)), px(at(960, 976))], scale: tw / r[2], up };
+  }
+  function fit() {
+    const w = innerWidth, h = innerHeight; if (!w || !h) return; const f = solve(w, h);
+    glass.style.transform = f.matrix; veil.classList.toggle('up', f.up); for (const [t, x, y] of f.up ? [[title, 40, 196], [step, 40, 238]] : [[title, 72, 246], [step, 72, 306]]) { t.setAttribute('x', x); t.setAttribute('y', y); } veil.style.setProperty('--px', 1 / f.scale);
+    const [a, z] = f.jet, tall = z[1] - a[1], wide = tall * 12 / 16.7; Object.assign($('.v-jet').style, { left: (a[0] + z[0] - wide) / 2 + 'px', top: a[1] + 'px', width: wide + 'px', height: tall + 'px' }); veil.style.setProperty('--unit', 16.7 / tall); // flat, not on the glass: a moving part under a perspective is drawn coarsely
+    $('.v-shield path').setAttribute('d', 'M' + f.edge.map(p => p.map(n => n.toFixed(1)).join(' ')).join('L') + `V${h + 9}H${f.edge[0][0].toFixed(1)}Z`);
+  }
+  fit(); addEventListener('resize', fit);
+  return {
+    set(p, label) { const y = (1 - lim(p, 0, 1)) * 100; wipe.style.transform = `translateY(${-y}%)`; wiped.style.transform = `translateY(${y}%)`; veil.classList.toggle('s1', p >= .2); veil.classList.toggle('s2', p >= .6); if (label && step.textContent !== label) step.textContent = label; },
+    shown: () => Promise.race([Promise.all(['700 96px', '400 34px'].map(s => document.fonts.load(s + ' B612Embedded'))).then(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)))), new Promise(r => setTimeout(r, 250))]),
+    finish() { removeEventListener('resize', fit); veil.classList.add('fade'); setTimeout(() => veil.remove(), 460); },
+  };
+})();
+</script>
 <canvas id="view" tabindex="0" aria-label="Pilot view from an F-35 cockpit"></canvas><div id="ui"></div>
+<div id="boot-error" hidden role="alert" aria-live="assertive">
+  <h1>Through the jet</h1>
+  <p>The cockpit display could not start. This game needs WebGL2. Turn on hardware acceleration or use a browser that supports WebGL2, then try again.</p>
+  <button type="button" autofocus onclick="location.reload()">Try again</button>
+</div>

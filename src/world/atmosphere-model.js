@@ -84,9 +84,9 @@ export function buildModel() {
 // Artistic sun and moon paths: sunrise 6:00, sunset 18:00, noon elevation 43 deg due south. Azimuths follow a summer arc (rise NE, set NW) so that
 // golden-hour light rakes the north-side mountains and the low sun is near the northbound flight path. dir = toward the body, +X east, -Z north.
 const D = Math.PI / 180;
-export function sunDir(tod, out) {
+export function sunDir(tod, out, azDeg) {
   const a = (tod - 6) / 24 * 2 * Math.PI, el = Math.asin(Math.sin(a) * Math.sin(43 * D)); let t = tod - 12; if (t > 12) t -= 24; if (t < -12) t += 24;
-  const az = (180 + t * 19 * (1 - .21 * (t / 12) ** 2)) * D; return out.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
+  const az = (azDeg !== undefined ? azDeg : (180 + t * 19 * (1 - .21 * (t / 12) ** 2))) * D; return out.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
 }
 export function moonDir(tod, out) {
   let t = tod - 24; if (t < -12) t += 24; const el = (19 - .22 * (t - .5) ** 2) * D, az = (41 + t * 6.5) * D; // up from about 16:00 to 9:00, high enough to light the fjords at midnight

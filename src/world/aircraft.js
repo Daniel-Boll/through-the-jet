@@ -2,10 +2,12 @@
 // Contract: buildF35(ctx,{scene:'world'|'cockpit', variant}) -> THREE.Group in BODY frame with the PILOT EYE at origin (+X right, +Y up, -Z forward).
 //  group.userData.set({throttle,afterburner,gear,elevatorL,elevatorR,rudder,flap[,lef,brake]}) animates it; call once per frame. Surfaces -1..1 (elevator + = trailing edge down, rudder + = right), gear/afterburner/throttle/flap 0..1.
 //  'cockpit' = what the pilot sees of the own jet over the shoulder / below (no canopy, no cockpit interior).
+//  livery (optional, Run mode): { uBase, uAcc, uTrim, uInk, uPat, uSdf } uniforms of f35_skin.liveryMat, plus `phase` (strobe offset). That instance gets
+//  gloss paint instead of the grey skin, no military markings and no built-in plume (run/jets.js adds its own). Without it nothing changes.
 //  buildDrone(ctx) -> Group, nose towards -Z, origin at the centre of gravity; userData.set({throttle}) optional.
 import * as THREE from 'three';
 import { Geo, buildAirframe, buildCanopy } from './f35_mesh.js';
-import { bakeSkin, skinMat, partMat, glassMat, HEAT } from './f35_skin.js';
+import { bakeSkin, skinMat, liveryMat, partMat, glassMat, HEAT } from './f35_skin.js';
 import { Parts, buildCockpit, buildEOTS, buildNozzle, buildGear, buildLights } from './f35_parts.js';
 import { bakeAO } from './f35_ao.js';
 import { buildPlume, buildHalos } from './f35_fx.js';
@@ -34,8 +36,18 @@ function moving(sh, key, G) { // right + left geometry around the hinge
 }
 const mats = (ctx, sh, scene) => memo(sh.mat, scene, () => ({ skin: skinMat(ctx, sh.tex, scene), open: skinMat(ctx, sh.tex, scene, true), part: partMat(ctx, scene), glass: glassMat(ctx, scene), eots: glassMat(ctx, scene, { color: 0x24506c, a: .90, key: 'e' }) }));
 
-export function buildF35(ctx, { scene = 'world', variant = scene === 'cockpit' ? 'cockpit' : 'full' } = {}) {
-  const root = new THREE.Group(), sh = shared(ctx), M = mats(ctx, sh, scene), own = variant === 'cockpit', S = [];
+// rest position of every painted vertex in body coordinates, also for the surfaces that are built around their hinge
+function bodyAttribute(o) {
+  const g = o.geometry; if (g.attributes.aBody) return;
+  const p = g.attributes.position, a = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) { a[i * 3] = p.getX(i) + o.position.x; a[i * 3 + 1] = p.getY(i) + o.position.y; a[i * 3 + 2] = p.getZ(i) + o.position.z; }
+  g.setAttribute('aBody', new THREE.BufferAttribute(a, 3));
+}
+
+export function buildF35(ctx, { scene = 'world', variant = scene === 'cockpit' ? 'cockpit' : 'full', livery = null } = {}) {
+  const root = new THREE.Group(), sh = shared(ctx); let M = mats(ctx, sh, scene);
+  if (livery) M = { ...M, skin: liveryMat(ctx, sh.tex, scene, livery), open: liveryMat(ctx, sh.tex, scene, livery, true) };
+  const own = variant === 'cockpit', S = [];
   root.name = 'F35-' + variant;
   const mesh = (g, m, par, sh2 = scene === 'world') => { const o = new THREE.Mesh(g, m); o.castShadow = sh2; o.receiveShadow = scene === 'world'; par.add(o); return o; };
   const uL = { value: new THREE.Vector4() }, uN = { uNz: { value: 0 }, uGlow: { value: new THREE.Color() }, uHot: { value: 1 } };
@@ -47,7 +59,7 @@ export function buildF35(ctx, { scene = 'world', variant = scene === 'cockpit' ?
   const skin = mesh(air, M.skin, hero), mv = {};
   for (const n of ['lef', 'flap', 'stab', 'rudder']) mv[n] = sh.geo[n].map((g, i) => { const o = mesh(g, M.skin, hero), p = H[n].p; o.position.set(i ? -p.x : p.x, p.y, p.z); o.userData.axis = H[n].axis.clone(); if (i) { if (n === 'rudder') o.userData.axis.x *= -1; else { o.userData.axis.y *= -1; o.userData.axis.z *= -1; } } return o; });
   const lights = memo(sh.geo, 'lights', () => { const l = buildLights(); return { g: l.geo.build(), spots: l.spots }; }); mesh(lights.g, lightMat, hero, false);
-  const dec = memo(sh.geo, 'decal', () => buildDecals(ctx)); { const m = memo(sh.mat, 'dec' + scene, () => dec.material(ctx, scene)), dg = own ? memo(sh.geo, 'decalOwn', () => buildDecals(ctx, true).geo) : dec.geo; const d = mesh(dg, m, hero, false); d.renderOrder = 2; }
+  const dec = memo(sh.geo, 'decal', () => buildDecals(ctx)); { const m = memo(sh.mat, 'dec' + scene, () => dec.material(ctx, scene)), dg = own ? memo(sh.geo, 'decalOwn', () => buildDecals(ctx, true).geo) : dec.geo; const d = mesh(dg, m, hero, false); d.renderOrder = 2; d.visible = !livery; }
   let gear = null, plume = null, noz = null, lod = null;
   if (own) root.add(hero);
   else {
@@ -62,13 +74,13 @@ export function buildF35(ctx, { scene = 'world', variant = scene === 'cockpit' ?
     // the open-bay skin and gear are compiled at boot through this never-drawn mesh, so lowering the gear does not hitch
     const pre = mesh(memo(sh.geo, 'nil', () => new Parts().box(new THREE.Vector3(), [.01, .01, .01], [0, 0, 0], [0, 0, 0]).build()), M.open, hero, false); pre.visible = false;
     // ---- mid and far levels: rigid
-    const low = (q, name) => { const g = new THREE.Group(), G = memo(sh.geo, name, () => { const c = buildCanopy(q), n = buildNozzle(.3); return { air: buildAirframe(q, { solid: true }).body.build(), glass: c.glass.build(), frame: c.frame.build(), noz: n.build(), pit: q > .3 ? buildCockpit(.3).build() : null }; }); mesh(G.air, M.skin, g); mesh(G.frame, M.skin, g); mesh(G.noz, nm, g); if (G.pit) mesh(G.pit, M.part, g); const gl2 = mesh(G.glass, M.glass, g, false); gl2.renderOrder = 4; mesh(lights.g, lightMat, g, false); if (q > .3) { mesh(dec.geo, sh.mat['dec' + scene], g, false).renderOrder = 2; mesh(can.ef, M.part, g, false); mesh(can.eg, M.eots, g, false).renderOrder = 3; } return g; };
+    const low = (q, name) => { const g = new THREE.Group(), G = memo(sh.geo, name, () => { const c = buildCanopy(q), n = buildNozzle(.3); return { air: buildAirframe(q, { solid: true }).body.build(), glass: c.glass.build(), frame: c.frame.build(), noz: n.build(), pit: q > .3 ? buildCockpit(.3).build() : null }; }); mesh(G.air, M.skin, g); mesh(G.frame, M.skin, g); mesh(G.noz, nm, g); if (G.pit && !livery) mesh(G.pit, M.part, g); const gl2 = mesh(G.glass, M.glass, g, false); gl2.renderOrder = 4; mesh(lights.g, lightMat, g, false); if (q > .3 && !livery) { mesh(dec.geo, sh.mat['dec' + scene], g, false).renderOrder = 2; mesh(can.ef, M.part, g, false); mesh(can.eg, M.eots, g, false).renderOrder = 3; } return g; };
     lod = new THREE.LOD(); lod.addLevel(hero, 0); lod.addLevel(low(.42, 'mid'), 85, .06); lod.addLevel(low(.2, 'far'), 450, .06); root.add(lod);
-    plume = buildPlume(ctx, scene, { r: .43, len: 8.5, y: -.80, z: 14.0 - EYE_ST }); root.add(plume.mesh); root.add(buildHalos(ctx, scene, lights.spots, uL));
+    plume = buildPlume(ctx, scene, { r: .43, len: 8.5, y: -.80, z: 14.0 - EYE_ST }); plume.mesh.visible = !livery; root.add(plume.mesh); root.add(buildHalos(ctx, scene, lights.spots, uL));
   }
 
   // ---- animation
-  const st = { el: 0, er: 0, ru: 0, fl: 0, fr: 0, lf: 0, nz: 0, ab: 0, th: .6, gr: -1 }; let first = true, phase = own ? 0 : Math.random();
+  const st = { el: 0, er: 0, ru: 0, fl: 0, fr: 0, lf: 0, nz: 0, ab: 0, th: .6, gr: -1 }; let first = true, phase = own ? 0 : livery ? livery.phase || 0 : Math.random();
   const ap = (t, r) => first ? 1 : 1 - Math.exp(-r * Math.max(ctx.dt || 0, 0));
   const spin = (o, a) => o.quaternion.setFromAxisAngle(o.userData.axis, a);
   root.userData.set = o => {
@@ -85,7 +97,8 @@ export function buildF35(ctx, { scene = 'world', variant = scene === 'cockpit' ?
     if (ge !== st.gr) { st.gr = ge; const on = ge > .004; gear.visible = on; skin.material = on ? M.open : M.skin; if (on) { const D = sstep(0, .35, ge), L = sstep(.22, 1, ge), U = gear.userData; U.nose.rotation.x = (1 - L) * 1.62; for (let i = 0; i < 2; i++) { const s2 = i ? -1 : 1; U.main[i].rotation.set((1 - L) * 1.50, 0, (1 - L) * -.30 * s2); U.dn[i].rotation.z = D * 1.55 * s2; U.dm[i].rotation.z = D * 1.75 * s2; } } }
     if (root === ctx.ownWorld) sunShadow(ctx, root);
   };
-  root.userData.lod = lod; root.userData.set({ throttle: .6 }); first = true;
+  if (livery) root.traverse(o => { if (o.isMesh && (o.material === M.skin || o.material === M.open)) bodyAttribute(o); });
+  root.userData.livery = !!livery; root.userData.lod = lod; root.userData.set({ throttle: .6 }); first = true;
   if (scene === 'world') initShadow(ctx);
   return root;
 }
@@ -95,6 +108,8 @@ function initShadow(ctx) { const L = ctx.worldSun; if (!L || L.userData.f35) ret
 const sp = new THREE.Vector3();
 function sunShadow(ctx, g) {
   const L = ctx.worldSun; if (!L) return; L.shadow.needsUpdate = g.visible; if (!g.visible) return;
+  // the racing jet flies a few metres up: reach further down the light so that its shadow lands on the snow
+  const far = g.userData.livery ? 220 : 60, c = L.shadow.camera; if (c.far !== far) { c.far = far; c.updateProjectionMatrix(); L.shadow.bias = -.0006 * 59 / (far - 1); }
   sp.set(0, -1, 5).applyQuaternion(g.quaternion).add(g.position); L.position.copy(sp).addScaledVector(ctx.U.uKeyDir.value, 30); L.target.position.copy(sp); L.target.updateMatrixWorld(); L.updateMatrixWorld();
 }
 void HEAT;

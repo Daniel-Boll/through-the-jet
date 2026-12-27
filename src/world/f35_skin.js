@@ -182,3 +182,95 @@ export function glassMat(ctx, scene, o = {}) {
     float a=mix(${(o.a ?? .34).toFixed(3)},.80,pow(1.-nv,2.2))*(1.-fr)+fr;vec3 body=(reflectedLight.directDiffuse+reflectedLight.indirectDiffuse);gl_FragColor=vec4((body*a+spec)/max(a,.02),a);}`]]);
   return finish(ctx, scene, m, 'gl' + (o.key || ''), '.50');
 }
+
+// ---------------------------------------------------------------- racing livery (Run mode)
+// The same skin atlas (seams, tape, weathering, normals, AO) under gloss paint. The paint is laid out in BODY coordinates (aBody: rest position of
+// every vertex, also on the moving surfaces), so the left and right side are painted independently and numbers never mirror.
+// u = { uBase, uAcc, uTrim, uInk: {value: Color}, uPat: {value: int}, uSdf: {value: Texture} (R = race number, G = emblem, signed distance) }
+const PAINT = /*glsl*/`
+uniform vec3 uBase,uAcc,uTrim,uInk;uniform int uPat;uniform sampler2D uSdf;
+float lvA(float d){float w=max(fwidth(d),1e-4);return clamp(d/(w*1.3)+.5,0.,1.);}
+float lvB(float v,float a,float b){return lvA(v-a)*lvA(b-v);}
+float lvH(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+vec3 livery(vec3 bp,vec3 n){
+  float s=bp.z+3.35,x=bp.x,ax=abs(x),y=bp.y+1.02;
+  float fin=step(1.15,ax)*step(.62,y)*step(11.2,s),h=clamp((y-.34)/2.06,0.,1.),fl=mix(11.42,13.53,h),c=(s-fl)/(mix(13.86,14.82,h)-fl);
+  float under=smoothstep(-.35,-.75,n.y);
+  vec3 col=uBase;
+  if(uPat==0){ // comet: red to amber sweep, dark spine arrow, three swept blades on the wings
+    col=mix(uBase,uAcc,smoothstep(1.3,4.6,ax+max(s-10.,0.)*.45));
+    float t=s-.68*ax,w=step(1.75,ax);
+    col=mix(col,uTrim,w*lvB(t,6.98,7.16));col=mix(col,uInk,w*lvB(t,7.40,8.42));col=mix(col,uTrim,w*lvB(t,8.62,8.74));
+    float sw=mix(.16,1.08,smoothstep(3.8,10.4,s))*(1.-.45*smoothstep(12.0,13.4,s));
+    col=mix(col,uTrim,lvA(sw+.12-ax));col=mix(col,uInk,lvA(sw-ax));
+    float nz=1.45+ax*1.9;col=mix(col,uTrim,lvA(nz+.16-s));col=mix(col,uInk,lvA(nz-s));
+    col=mix(col,uTrim,lvB(ax,4.52,4.68));col=mix(col,uInk,lvA(ax-4.68));
+    if(s>12.6&&y<.55){col=mix(uAcc,uInk,lvA(ax-2.75));col=mix(col,uTrim,lvB(ax,2.62,2.75));col=mix(col,uInk,lvA(1.55-ax));}
+    if(fin>.5){float d=h+c*.42;col=mix(uInk,uTrim,lvA(d-.90));col=mix(col,uAcc,lvA(d-1.0));}
+  }else if(uPat==1){ // chevrons
+    float t=s-.82*ax;
+    col=mix(col,uAcc,max(max(lvB(t,3.25,3.85),lvB(t,4.2,4.45)),max(lvB(t,6.85,8.05),lvB(t,8.4,8.65))));
+    col=mix(col,uAcc,lvA(1.0-s));col=mix(col,uAcc,lvA(ax-4.85));
+    if(fin>.5){col=mix(uBase,uAcc,lvA(h+c*.25-.83));col=mix(col,uTrim,lvB(h+c*.25,.74,.80));}
+  }else if(uPat==2){ // bolt
+    float zg=abs(fract(ax*.56+.1)-.5)*2.,d=s-(9.0+.28*ax+(zg-.5)*1.5);
+    float w=step(.9,ax);col=mix(col,uAcc,w*lvB(d,-.48,.48));col=mix(col,uAcc,w*lvB(d,.72,.90));
+    col=mix(col,uAcc,lvA(ax-4.72));col=mix(col,uAcc,lvA(1.35-s));col=mix(col,uAcc,lvB(ax,0.,.07)*step(4.6,s));
+    if(fin>.5){float d2=h+c*.5;col=mix(uBase,uAcc,lvA(d2-.98));col=mix(col,uAcc,lvB(d2,.80,.86));}
+    if(s>12.6&&y<.55)col=mix(uBase,uAcc,lvA(ax-2.6));
+  }else if(uPat==3){ // harlequin halves
+    float r=lvA(x),sw=lvA(ax-3.5),v=abs(r-sw);if(fin>.5)v=1.-r;else if(s<2.1)v=1.-r;
+    col=mix(uBase,uAcc,v);col=mix(col,uTrim,max(lvB(ax,3.43,3.57)*step(2.1,s),lvB(ax,-.07,.07)*(1.-fin)));
+    col=mix(col,uTrim,lvB(s,2.04,2.18));
+    if(fin>.5)col=mix(col,uTrim,lvB(h,.76,.84));
+  }else if(uPat==4){ // tips
+    float d=ax-(3.15+(s-10.)*.30);
+    col=mix(col,uTrim,lvB(d,-.22,0.));col=mix(col,uAcc,lvA(d));
+    float nz=2.0-ax*.6;col=mix(col,uTrim,lvA(nz+.18-s));col=mix(col,uAcc,lvA(nz-s));
+    col=mix(col,uTrim,lvB(s-ax*.5,11.35,11.52));
+    if(fin>.5){col=mix(uAcc,uBase,lvA(h-.70));col=mix(col,uTrim,lvB(h,.66,.72));}
+  }else if(uPat==5){ // twin stripes
+    col=mix(col,uAcc,lvB(ax,.22,.80)*(1.-fin));col=mix(col,uTrim,lvB(ax,.92,1.02)*(1.-fin));
+    col=mix(col,uAcc,lvB(ax,3.45,4.25));col=mix(col,uTrim,lvB(ax,4.42,4.56));col=mix(col,uAcc,lvA(ax-5.0));
+    col=mix(col,uAcc,lvB(s-ax*.5,1.7,2.15));
+    if(fin>.5){col=mix(uBase,uAcc,lvB(h,.66,.86));col=mix(col,uTrim,lvB(h,.90,.95));}
+    if(s>12.6&&y<.55)col=mix(uBase,uAcc,lvB(ax,2.1,2.7));
+  }else if(uPat==6){ // dazzle: large flat wedges
+    vec2 p=vec2(x*.52+s*.20+(x>0.?3.1:0.),s*.40-ax*.34);p.x+=p.y*.5;vec2 i=floor(p),f=fract(p);
+    float dg=f.x-f.y,side=lvA(dg),r0=lvH(i+vec2(.3,.7)),r1=lvH(i+vec2(5.2,1.3));
+    vec3 a0=r0<.34?uAcc:r0>.80?uTrim:uBase,a1=r1<.34?uAcc:r1>.80?uTrim:uBase;col=mix(a0,a1,side);
+    if(fin>.5){col=mix(uAcc,uBase,lvA(c+h*.6-.95));col=mix(col,uTrim,lvB(c+h*.6,.86,.95));}
+  }else{ // checker
+    float k=3.14159265/.58;float q=sin(x*k)*sin(s*k);float chk=lvA(q);
+    col=mix(col,mix(uInk,uAcc,chk),lvA(ax-3.3)*step(s,13.));col=mix(col,uAcc,lvB(ax,3.08,3.22));
+    col=mix(col,mix(uBase,uAcc,chk),lvA(1.75-s));col=mix(col,uTrim,lvB(s,1.75,1.98));
+    col=mix(col,uAcc,lvB(ax,.0,.10)*step(4.8,s));
+    if(fin>.5){float qf=sin((s+.1)*k)*sin(y*k);col=mix(uBase,mix(uInk,uAcc,lvA(qf)),lvA(h-.68));col=mix(col,uAcc,lvB(h,.62,.68));}
+    if(s>12.6&&y<.55)col=mix(uInk,uAcc,lvA(sin(x*k)*sin((s+.2)*k)));
+  }
+  col=mix(col,mix(col,uInk,.65),under*(1.-fin));
+  // ---- race number on both fins (reads correctly from either side) and on the left wing, team mark on the right wing
+  float side=n.x<0.?1.:-1.;
+  vec2 uf=vec2(.5+side*(s-13.18-(y-1.24)*.55)/1.32,.5-(y-1.24)/.82);
+  vec2 uw=vec2(.5+(x+(x<0.?3.05:-3.05))/2.3,.5+(s-10.55)/1.44);
+  float df=texture2D(uSdf,uf).r;vec2 dw=texture2D(uSdf,uw).rg;
+  float mf=fin*step(.45,abs(n.x))*step(abs(uf.x-.5),.5)*step(abs(uf.y-.5),.5);
+  float mw=step(.45,n.y)*step(2.1,ax)*step(abs(uw.x-.5),.5)*step(abs(uw.y-.5),.5)*(1.-fin);
+  float dn=mix(dw.r,dw.g,step(0.,x));
+  float af=max(fwidth(df),.004),aw=max(fwidth(dn),.004);
+  col=mix(col,uInk,mf*smoothstep(.13-af,.13+af,df));col=mix(col,uTrim,mf*smoothstep(.5-af,.5+af,df));
+  col=mix(col,uInk,mw*smoothstep(.13-aw,.13+aw,dn));col=mix(col,uTrim,mw*smoothstep(.5-aw,.5+aw,dn));
+  return col;
+}`;
+export function liveryMat(ctx, tex, scene, u, open = false) {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1, envMapIntensity: .8 });
+  wrapHA(m, 'f35livery' + open, { v: 'attribute vec3 aBody;varying vec2 vSk;varying vec3 vBody,vBodyN;', vb: 'vSk=uv;vBody=aBody;vBodyN=normal;', f: 'varying vec2 vSk;varying vec3 vBody,vBodyN;uniform sampler2D tSA,tSB,tAO;float skAO=1.;vec4 skA,skB;' + PAINT, u: { tSA: { value: tex.a }, tSB: { value: tex.b }, tAO: tex.ao, ...u } }, [
+    ['#include <map_fragment>', (open ? 'if(vBody.y<-.9){float ax=abs(vBody.x),st=vBody.z+3.35;if((ax<.33&&st>2.28&&st<3.72)||(ax>1.24&&ax<1.98&&st>8.66&&st<10.5&&vBody.y>-1.8))discard;}' : '') +
+      // detail of the atlas relative to the bare skin: seams and grime darken the paint fully, the pale edge tape only hints through it
+      'skA=texture2D(tSA,vSk);skB=texture2D(tSB,vSk);skAO=texture2D(tAO,vSk).r;float lvD=dot(skA.rgb*skA.rgb,vec3(.2126,.7152,.0722))/.146;lvD=lvD<1.?mix(1.,lvD,.85):1.+(lvD-1.)*.20;diffuseColor.rgb=livery(vBody,normalize(vBodyN))*lvD*.58;'],
+    ['#include <roughnessmap_fragment>', 'float roughnessFactor=clamp(skB.z*.78,.05,1.);'], ['#include <metalnessmap_fragment>', 'float metalnessFactor=skA.a*.18;'],
+      ['#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularF90=.3;'],
+    ['#include <normal_fragment_maps>', `{vec3 e0=dFdx(-vViewPosition),e1=dFdy(-vViewPosition);vec2 t0=dFdx(vSk),t1=dFdy(vSk);vec3 q1=cross(e1,normal),q0=cross(normal,e0),T=q1*t0.x+q0*t1.x,B=q1*t0.y+q0*t1.y;float d=max(dot(T,T),dot(B,B)),sc=d==0.?0.:inversesqrt(d);vec2 nn=(skB.xy-.50196)*2.;normal=normalize(normal-(T*nn.x+B*nn.y)*sc);}`],
+    AO]);
+  return finish(ctx, scene, m, 'liv' + open);
+}

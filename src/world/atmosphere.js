@@ -144,7 +144,7 @@ export function create(ctx) {
   const sunC = new V3(), ax = new V3(), ay = new V3(), up = new V3(0, 1, 0), kc = new V3(), lastSun = new V3(9, 9, 9); let lastH = -1, lastEnvSun = new V3(9, 9, 9), lastEnvH = -1, lastCover = -1, envT = 0, envQ = 0, shade = 1;
 
   function solar() { // everything that depends on time of day only
-    const s = sunDir(ctx.env.tod, U.uSunDir.value), m = moonDir(ctx.env.tod, U.uMoonDir.value), el = Math.asin(s.y) / D;
+    const s = sunDir(ctx.env.tod, U.uSunDir.value, ctx.env.sunAzimuth), m = moonDir(ctx.env.tod, U.uMoonDir.value), el = Math.asin(s.y) / D;
     U.uNight.value = smooth(-s.y, -.02, .18);
     const dusk = 1 + 2.2 * smooth(-el, 1, 6), mk = MOON_E * smooth(-el, 3.8, 9) * smooth(m.y, -.02, .1), on = el > -16 ? 1 : 0, wb = smooth(-el, -7, 1.5); // twilight is lifted a little to sit above the compressed moonlight
     for (let c = 0; c < 3; c++) { sE[c] = E0[c] * (1 + wb * WB[c]) * dusk * on * smooth(el, -16, -12); mE[c] = E0[c] * mk * MOON_TINT[c]; }
@@ -162,7 +162,7 @@ export function create(ctx) {
   const keyAt = (h, out) => { const k = U.uAtmoKey.value; out.lerpVectors(k[0], k[1], Math.min(h, 1)); out.lerp(k[2], Math.min(1, Math.max(0, h * .5 - .5))); return out.lerp(k[3], Math.min(1, Math.max(0, (h - 3) / 9))); };
 
   function update(dt = 0) {
-    const h = Math.max(1, U.uCamPos.value.y) * .001; sunDir(ctx.env.tod, ax); const moved = ax.distanceToSquared(lastSun) > 1e-9;
+    const h = Math.max(1, U.uCamPos.value.y) * .001; sunDir(ctx.env.tod, ax, ctx.env.sunAzimuth); const moved = ax.distanceToSquared(lastSun) > 1e-9;
     if (moved) { lastSun.copy(ax); solar(); }
     if (moved || Math.abs(h - lastH) > .002 + lastH * .003) {
       lastH = h; uM.uH.value = h; const hd = Math.min(190, Math.max(14, 112.9 * Math.sqrt(h))); U.uAtmoHor.value.set(hd * .3, hd); model.sunT(h, U.uSunDir.value.y, tA); sunC.set(tA[0] * E0[0], tA[1] * E0[1], tA[2] * E0[2]); uS.uSunDisc.value.set(tA[0], tA[1], tA[2]).multiplyScalar(1100); // sun colour seen from the camera

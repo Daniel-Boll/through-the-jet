@@ -13,7 +13,14 @@ const GREEN = [.12, 1, .28], PAL = [[.50, 1, .66], [1, .20, .09], [.30, .85, 1],
 const DAYKEY = .82;
 const wrap = a => { a = (a + 180) % 360; return a < 0 ? a + 180 : a - 180; };
 
-export function create(ctx) {
+// `run` is the one switch for the racing mode (src/run/hud.js): the chase HUD as it is, without what has no meaning in a race (weapons,
+// threats, ground warnings, targets, waypoint symbols), with the race layer drawn by the same painter on top. Without it nothing changes.
+//   run.steer() -> Vector3 | null   what the diamond on the heading tape points at
+//   run.path()  -> Vector3 | null   world point of the flight-path marker (default: the velocity direction)
+//   run.agl()                       radar height, m
+//   run.tapeTop                     CSS px from the top edge to the heading tape (safe areas, buttons)
+//   run.paint(api)                  called after the flight HUD
+export function create(ctx, { run = null } = {}) {
   const V = new Vec(5000, { hmd: true }), { ac, head, hmd } = ctx;
   // --- per-frame view state
   let F = 1, ppd = 1, S = 1, U = 1, lw = 1.5, K = 1, HX = 1, HY = 1, chase = false, I = 1, key = .3, alpha = 1, real = false, FX = 1, FY = 1;
@@ -24,7 +31,7 @@ export function create(ctx) {
   let steerOk = false, steerNum = 0, steerDist = 0, steerBrg = 0; const steer = new THREE.Vector3();
   let threat = false, thrT = 99, thrFor = 0, launchT = 0, bingo = false; const thrDir = new THREE.Vector3(), tmp = new THREE.Vector3(), gate2 = new THREE.Vector3(); let gate2Ok = false;
   const launch = new THREE.Vector3(), LX = new Float32Array(16), LY = new Float32Array(16), EX = new Float32Array(16), EY = new Float32Array(16); let nLabels = 0, nEdge = 0;
-  ctx.on('missileLaunch', e => { if (e?.pos) { launch.copy(e.pos); launchT = 30; } });
+  if (!run) ctx.on('missileLaunch', e => { if (e?.pos) { launch.copy(e.pos); launchT = 30; } });
 
   // ------------------------------------------------------------ projection
   const xf = (x, y, z) => { cx = x * m[0] + y * m[1] + z * m[2]; cy = x * m[4] + y * m[5] + z * m[6]; cz = -(x * m[8] + y * m[9] + z * m[10]); if (cz > 1e-4) { sx = F * cx / cz; sy = F * cy / cz; } };
@@ -42,6 +49,7 @@ export function create(ctx) {
 
   // ------------------------------------------------------------ state gathering (update)
   function gather(dt) {
+    if (run) { const p = run.steer(); steerOk = !!p; if (p) { steer.copy(p); const x = p.x - ac.pos.x, z = p.z - ac.pos.z; steerDist = Math.hypot(x, z); steerBrg = (Math.atan2(x, -z) / D + 360) % 360; } return; }
     const g = ctx.game.gates; let next = null, after = null; steerOk = gate2Ok = false;
     if (g) for (let i = 0; i < g.length; i++) { const q = g[i]; if (!q.passed && (q.next || !next)) { if (next && !q.next) continue; next = q; steerNum = i + 1; after = g[i + 1] || null; if (q.next) break; } }
     if (next) { steer.copy(next.pos); steerOk = true; if (after && !after.passed) { gate2.copy(after.pos); gate2Ok = true; } }
@@ -233,20 +241,25 @@ export function create(ctx) {
     V.frame(-xi, yc, u); col(BASE, 1); V.lw = lw * 1.25; V.num(ac.ias * KT, -14, -11, 22, 1); V.lw = lw; col(BASE, .62); V.text('KT', -14, 21, 8.5, 1); col(BASE, .8); V.text('M', -62, -30, 9, 0); V.num(ac.mach, -14, -30, 9.5, 1, 2); V.text('G', -62, -46, 9, 0); const hiG = ac.g > 7; if (hiG) col(CAUTION, 1); V.num(ac.g, -14, -46, 9.5, 1, 1);
     const mil = bar * 2 * .74, y0 = -bar, th = clamp(ac.throttle, 0, 1), ab = ac.afterburner; col(BASE, .28); V.line(0, y0, 0, y0 + mil); V.line(0, y0 + mil + 6, 0, bar); const f0 = Math.min(1, ab > .02 ? 1 : th); if (f0 > .02) { col(BASE, 1); V.line(0, y0, 0, y0 + mil * f0, lw * 2.4); } if (ab > .02) { col(CAUTION, 1); V.line(0, y0 + mil + 6, 0, y0 + mil + 6 + (bar * 2 - mil - 6) * ab, lw * 2.4); V.text('AB', 8, bar - 9, 8.5, 0); }
     // --- right: altitude, with vertical speed riding on the spine
-    V.frame(xi, yc, u); const alt = Math.max(0, Math.round(ac.altMSL * FT / 10) * 10); col(BASE, 1); V.lw = lw * 1.25; V.num(alt, 14, -11, 22, 0); V.lw = lw; col(BASE, .62); V.text('FT', 14, 21, 8.5, 0); col(BASE, .8); const vs = Math.round(ac.vs * FT * 60 / 100) * 100; V.text('VS', 14, -30, 9, 0); V.num(vs, 78, -30, 9.5, 1, 0, 1, true); if (ac.altAGL * FT < 5000) { V.text('RA', 14, -46, 9, 0); if (ac.altAGL < 150) col(CAUTION, 1); V.num(Math.max(0, Math.round(ac.altAGL * FT / 10) * 10), 78, -46, 9.5, 1); }
+    V.frame(xi, yc, u); const alt = Math.max(0, Math.round(ac.altMSL * FT / 10) * 10); col(BASE, 1); V.lw = lw * 1.25; V.num(alt, 14, -11, 22, 0); V.lw = lw; col(BASE, .62); V.text('FT', 14, 21, 8.5, 0); col(BASE, .8); const agl = run ? run.agl() : ac.altAGL; const vs = Math.round(ac.vs * FT * 60 / 100) * 100; V.text('VS', 14, -30, 9, 0); V.num(vs, 78, -30, 9.5, 1, 0, 1, true); if (agl * FT < 5000) { V.text('RA', 14, -46, 9, 0); if (agl < 150 && !run) col(CAUTION, 1); V.num(Math.max(0, Math.round(agl * FT / 10) * 10), 78, -46, 9.5, 1); } // a race is flown low on purpose
     col(BASE, .28); V.line(0, -bar, 0, bar); V.line(-3, 0, 3, 0); const vy = clamp(ac.vs / 150, -1, 1) * bar; col(BASE, 1); V.line(0, 0, 0, vy, lw * 2.4); V.line(-3, vy, -9, vy + 4); V.line(-3, vy, -9, vy - 4);
     // --- heading strip
-    const hw = Math.min(118, (HX - m_) / u), per = 1.9, ty = HY - (H < 520 ? 40 : 62) * K; V.frame(0, ty, u); for (let h = Math.ceil((hdg - hw / per) / 5) * 5; (h - hdg) * per <= hw; h += 5) { const x = (h - hdg) * per, f = Math.pow(1 - Math.abs(x) / hw, .7), n = (h + 720) % 360, mj = n % 15 === 0; col(BASE, .8 * f); V.line(x, 0, x, mj ? 7 : 3.5); if (n % 45 === 0) { col(BASE, f); V.text(CARD[n / 45], x, 12, 10, .5); } else if (n % 15 === 0 && n % 10 === 0) { col(BASE, .6 * f); V.num(n / 10, x, 12.5, 8, .5, 0, 2); } }
+    const hw = Math.min(118, (HX - m_) / u), per = 1.9, ty = HY - (run ? run.tapeTop : H < 520 ? 40 : 62) * K; V.frame(0, ty, u); for (let h = Math.ceil((hdg - hw / per) / 5) * 5; (h - hdg) * per <= hw; h += 5) { const x = (h - hdg) * per, f = Math.pow(1 - Math.abs(x) / hw, .7), n = (h + 720) % 360, mj = n % 15 === 0; col(BASE, .8 * f); V.line(x, 0, x, mj ? 7 : 3.5); if (n % 45 === 0) { col(BASE, f); V.text(CARD[n / 45], x, 12, 10, .5); } else if (n % 15 === 0 && n % 10 === 0) { col(BASE, .6 * f); V.num(n / 10, x, 12.5, 8, .5, 0, 2); } }
     col(BASE, 1); V.line(0, -3, -4, -9); V.line(0, -3, 4, -9); V.lw = lw * 1.15; V.num(Math.round(hdg) % 360, 0, -25, 12, .5, 0, 3); V.lw = lw; if (steerOk) { const x = clamp(wrap(steerBrg - hdg) * per, -hw, hw); col(GATE, 1); V.line(x, -2, x - 3.5, -5.5); V.line(x - 3.5, -5.5, x, -9); V.line(x, -9, x + 3.5, -5.5); V.line(x + 3.5, -5.5, x, -2); }
     // --- stores: missile pips and flares
-    if (!ctx.input.touch) { // the touch buttons already carry both counts
+    if (!ctx.input.touch && !run) { // the touch buttons already carry both counts
     const w = ctx.weapons, sy_ = -HY + (touch ? 150 : 46) * K; V.frame(0, sy_, u); col(BASE, .62); V.text('9X', -58, 0, 9, 1); for (let i = 0; i < 4; i++) { const x = -48 + i * 9; col(BASE, i < w.aim9 ? 1 : .22); V.line(x, 0, x, 9.5, lw * (i < w.aim9 ? 2.6 : 1.2)); } col(BASE, .62); V.text('FLR', 12, 0, 9, 0); if (w.flares < 10) col(CAUTION, 1); else col(BASE, 1); V.num(w.flares, 41, 0, 9.5, 0); }
     // velocity vector
-    const g = ac.gammaDir; world(g.x, g.y, g.z); if (cz > .1 && Math.abs(sx) < HX * .9 && Math.abs(sy) < HY * .85) { const x = sx, y = sy, r = Math.atan2(ctx.worldCamera.matrixWorld.elements[1], ctx.worldCamera.matrixWorld.elements[5]); col(BASE, .85); fpm(x, y, Math.cos(-r), Math.sin(-r) * -1, 15 * u); if (gcas > 0) chevrons(x, y, 1, 0); }
+    const g = ac.gammaDir, p = run && run.path(); if (p) rel(p); else world(g.x, g.y, g.z); if (cz > .1 && Math.abs(sx) < HX * .9 && Math.abs(sy) < HY * .85) { const x = sx, y = sy, r = Math.atan2(ctx.worldCamera.matrixWorld.elements[1], ctx.worldCamera.matrixWorld.elements[5]); col(BASE, .85); fpm(x, y, Math.cos(-r), Math.sin(-r) * -1, 15 * u); if (gcas > 0) chevrons(x, y, 1, 0); }
     // threat ring round the jet: plan view, up = where the camera looks
     if (threatA > .01) { const sv = alpha; alpha *= threatA; rel(ac.pos); const x = cz > .1 ? clamp(sx, -HX * .3, HX * .3) : 0, y = cz > .1 ? clamp(sy, -HY * .3, HY * .3) : 0, r = Math.min(132 * u, HX * .62); V.frame(x, y, 1); col(HOSTILE, .32); V.flag = 8; V.circle(0, 0, r); V.flag = 0; const e = ctx.worldCamera.matrixWorld.elements, fx = -e[8], fz = -e[10], a = Math.atan2(thrDir.x * fz * -1 + thrDir.z * fx, thrDir.x * fx + thrDir.z * fz) / D, aa = 90 - a, p = flash(thrT < 3 ? 7 : 4) ? 1.2 : .6; col(HOSTILE, p); V.arc(0, 0, r, aa - 14, aa + 14, lw * 3); V.frame(x, y, u, Math.cos(aa * D), Math.sin(aa * D)); const R = r / u + 8; V.line(R, 6, R + 9, 0, lw * 1.8); V.line(R + 9, 0, R, -6, lw * 1.8); alpha = sv; }
   }
   const CARD = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+  // what the race layer draws with: this painter, these colours, the original's range, edge arrow and layout
+  const api = run && { V, BASE, HOSTILE, CAUTION, GATE, col, range, edge, chaseU, chaseX, chaseY, x: 0, y: 0, z: 0, F: 1, lw: 1.5, K: 1, HX: 1, HY: 1, U: 1,
+    // world point -> api.x, api.y (target px from the centre, y up) and api.z (depth, m); false if not in front
+    project(p) { rel(p); api.x = sx; api.y = sy; api.z = cz; api.cx = cx; api.cy = cy; return cz > 1; }, cx: 0, cy: 0 };
 
   // ------------------------------------------------------------ frame
   function build() {
@@ -258,12 +271,14 @@ export function create(ctx) {
     u.uGlow.value.set(.09, 1.5 + F * .0009);
     // authentic micro-jitter: helmet tracker noise plus buffet, 8-20 Hz, off with motion = 0
     const t = ctx.time * 6.283, j = ppd * ctx.settings.motion * (.005 + .1 * ac.buffet); u.uShift.value.set((Math.sin(t * 9.1) + Math.sin(t * 13.7 + 1.3) * .7 + Math.sin(t * 19.3 + 4.1) * .5) * j * .5, (Math.sin(t * 8.3 + 2.1) + Math.sin(t * 14.9 + .4) * .7 + Math.sin(t * 17.7 + 5.2) * .5) * j * .5);
+    if (ctx.game.state === 'crashed' || ac.crashed) return; // no jet, no symbols; ui.js writes what happened
     if (!chase) { body(0, 0); if (cz > .3) blank(); else for (let i = 0; i < 4; i++) V.u.uBlank.value[i].set(0, 0, -1e4, -1e4); }
     nOb = 0; if (chase) { const q = chaseU(), xi = chaseX(q), yc = chaseY(q); ob(-xi - 40 * q, yc, 48 * q, 56 * q); ob(xi + 40 * q, yc, 48 * q, 56 * q); for (let i = 0; i < 2; i++) V.u.uBlank.value[i].set(OB[i * 4], OB[i * 4 + 1], OB[i * 4 + 2], OB[i * 4 + 3]); V.u.uBlankRot.value.set(1, 0); for (let i = 2; i < 4; i++) V.u.uBlank.value[i].set(0, 0, -1e4, -1e4); }
     else { if (!real && headSet > .5) headBlank(); if (headSet > .5 || hud > .5) for (let i = 0; i < 4; i++) { const b = V.u.uBlank.value[i]; if (b.z > 0) ob(b.x, b.y, b.z, b.w); } } nBlk = nOb;
     world(ac.gammaDir.x, ac.gammaDir.y, ac.gammaDir.z); if (cz > .1) ob(sx, sy, 1.1 * U, .9 * U); if (!chase && hud > .5) { body(0, -2.5); if (cz > .1) ob(sx, sy, 2.8 * ppd, 6.5 * ppd); }
     for (let i = 0; i < ctx.tracks.length; i++) { const t = ctx.tracks[i]; if (!t.alive || t.id === hmd.designated) continue; rel(t.pos); if (inField()) ob(sx, sy, .8 * U, .8 * U); } if (steerOk) { rel(steer); if (inField()) ob(sx, sy, .9 * U, 1.3 * U); }
     V.u.uBlank.value[4].set(0, 0, -1e4, -1e4); V.u.uBlank.value[5].set(0, 0, -1e4, -1e4); V.u.uBlank.value[6].set(0, 0, -1e4, -1e4); V.u.uBlank.value[7].set(0, 0, -1e4, -1e4);
+    if (run && chase) { chaseHud(); api.F = F; api.lw = lw; api.K = K; api.HX = HX; api.HY = HY; api.U = U; run.paint(api); return; }
     V.flag = 16; drawLaunchPoint(); drawGates(); for (let i = 0; i < ctx.tracks.length; i++) if (ctx.tracks[i].alive) { V.flag = ctx.tracks[i].id === hmd.designated || ctx.tracks[i].kind === 'missile' ? 0 : 16; drawTrack(ctx.tracks[i]); } V.flag = 0;
     drawSeeker();
     if (chase) { chaseHud(); warnings(24 * K * clamp(Math.min(ctx.cssSize.x / 900, ctx.cssSize.y / 620), .7, 1.2), HY - (ctx.cssSize.y < 520 ? 104 : 138) * K); return; }

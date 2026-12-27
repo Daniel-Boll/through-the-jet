@@ -1,7 +1,7 @@
 // Owner: post. Contract: create(ctx)->{update(dt), render({world, clouds, cockpit, hmd}), resize(w,h)}. Produces the final frame on screen (render target null).
 // Frame: [IR chain, only while DAS shows] -> half-res HDR composite -> bloom pyramid -> 4x1 statistics (exposure, IR AGC, sun visibility, night gain) ->
 //        full-res composite + AgX + grade (display referred) -> edge cleanup, sharpening, symbology, eye effects, dither -> canvas.
-// Also owns ctx.hmd.reveal (0..1) and emits 'dasReveal' {on}. Reads optional ctx.fade (0..1 to black). ctx.dasVideo = Texture of the live DAS video (g channel) while it runs.
+// Also owns ctx.hmd.reveal (0..1) and emits 'dasReveal' {on}. Reads optional ctx.fade (0..1 to black) and ctx.expo = {bias, min, max, blur} (game modes: exposure multiplier and clamps, speed blur scale). ctx.dasVideo = Texture of the live DAS video (g channel) while it runs.
 import * as THREE from 'three';
 import { fsMaterial, makeRT, runPass } from '../core/fsq.js';
 import { COMMON } from '../core/glsl.js';
@@ -46,14 +46,14 @@ export function create(ctx) {
     c+=textureLod(tSrc,vUv+t,0.).rgb+textureLod(tSrc,vUv-t,0.).rgb+textureLod(tSrc,vUv+vec2(t.x,-t.y),0.).rgb+textureLod(tSrc,vUv+vec2(-t.x,t.y),0.).rgb;o=vec4(mix(textureLod(tAdd,vUv,0.).rgb,c/16.,uMix),1.);}`, uB);
 
   // --- statistics. x=0 exposure (E, avg luminance, avg world luminance), x=1 IR range (lo, hi, median), x=2 sun visibility
-  const uSt = { ...U, tLum: T(), tPrev: T(), tHeat: T(), uDt: F(.016), uSnap: F(1), uSnapIR: F(1), uSunUv: V(3), uGrid: V(4) };
-  const mStat = fsMaterial(OUTV + `uniform sampler2D tLum,tPrev,tHeat,tWD,tC,tCl;uniform float uDt,uSnap,uSnapIR,uCl,uCk;uniform vec3 uSunUv;uniform vec4 uGrid;uniform vec2 uRes;` + COMMON + `
+  const uSt = { ...U, tLum: T(), tPrev: T(), tHeat: T(), uDt: F(.016), uSnap: F(1), uSnapIR: F(1), uSunUv: V(3), uGrid: V(4), uExpo: V(3, 1, .22, 140) };
+  const mStat = fsMaterial(OUTV + `uniform sampler2D tLum,tPrev,tHeat,tWD,tC,tCl;uniform float uDt,uSnap,uSnapIR,uCl,uCk;uniform vec3 uSunUv,uExpo;uniform vec4 uGrid;uniform vec2 uRes;` + COMMON + `
     void main(){int px=int(gl_FragCoord.x);vec4 P=texelFetch(tPrev,ivec2(px,0),0);
     if(px==0){float h[32];for(int i=0;i<32;i++)h[i]=0.;float tot=0.;ivec2 n=ivec2(uGrid.xy);
       for(int y=0;y<n.y;y++)for(int x=0;x<n.x;x++){vec2 p=(vec2(x,y)+.5)/uGrid.xy;float L=texelFetch(tLum,ivec2(x,y),0).a;vec2 q=(p-.5)*vec2(uGrid.x/uGrid.y,1.);float w=.12+exp(-dot(q,q)*5.5);int b=int(clamp((log2(max(L,1e-5))+15.)*1.6,0.,31.));h[b]+=w;tot+=w;}
       // trimmed log mean between the 35 % and 93 % quantiles: dark structure in the corner of the eye and specks of glare do not steer the exposure
       float a=tot*.35,b=tot*.93,c=0.,s=0.,k=0.;for(int i=0;i<32;i++){float t=max(0.,min(c+h[i],b)-max(c,a));s+=t*((float(i)+.5)/1.6-15.);k+=t;c+=h[i];}
-      float lg=s/max(k,1e-4),al=exp2(lg);float E=.285/al*pow(min(al,.3)/.3,.29);E=clamp(E,.22,140.);
+      float lg=s/max(k,1e-4),al=exp2(lg);float E=.285/al*pow(min(al,.3)/.3,.29)*uExpo.x;E=clamp(E,uExpo.y,uExpo.z);
       if(uSnap<.5&&P.x>0.){float r=E<P.x?3.6:1.5;E=exp2(mix(log2(P.x),log2(E),1.-exp(-uDt*r)));al=mix(P.y,al,1.-exp(-uDt*2.));}o=vec4(E,al,0.,1.);}
     else if(px==1){float h[64];for(int i=0;i<64;i++)h[i]=0.;float tot=0.,sv=0.;ivec2 n=ivec2(uGrid.zw);
       for(int y=0;y<n.y;y++)for(int x=0;x<n.x;x++){vec4 t=texelFetch(tHeat,ivec2(x,y),0);vec2 q=(vec2(x,y)+.5)/uGrid.zw-.5;float w=(.03+t.a)*(1.-.975*t.b)*(.35+exp(-dot(q,q)*5.))+1e-4;h[int(clamp(t.r*50.,0.,63.))]+=w;tot+=w;sv+=w*sqrt(max(t.g-t.r*t.r,0.));}
@@ -149,7 +149,7 @@ export function create(ctx) {
   function update(dt) {
     const h = ctx.hmd, a = ctx.ac, ck = ctx.view === 'cockpit', e = ctx.head; S.uFrame.value = ctx.frame % 1024;
     gaze.set(-Math.sin(e.yaw) * Math.cos(e.pitch), Math.sin(e.pitch), -Math.cos(e.yaw) * Math.cos(e.pitch));
-    const az = Math.atan2(gaze.x, -gaze.z), line = sill(az), avail = h.on && ck && h.das !== 'off';
+    const az = Math.atan2(gaze.x, -gaze.z), line = sill(az), avail = h.on && ck && h.das !== 'off' && !ctx.sys.camera?.atGlass;
     const want = avail && (h.das === 'full' || e.pitch < line + (open ? 4 * D : 0));
     if (want !== open) {
       open = want; if (open) { S.uOrgOn.value.copy(gaze).multiplyScalar(.85); if (h.das === 'full') S.uOrgOn.value.set(0, -.3, -.8); if (p < .02) { snapIR = 2; ir.reset(); } boost = 1; } else S.uOrgOff.value.copy(gaze).multiplyScalar(.85);
@@ -173,7 +173,8 @@ export function create(ctx) {
     if (sun.z < -.05) uSt.uSunUv.value.set(sun.x / -sun.z * pr[0] * .5 + .5, sun.y / -sun.z * pr[5] * .5 + .5, pr[5] * .5); else uSt.uSunUv.value.z = 0;
     const sd = ctx.sys.atmosphere?.sunColor; if (sd) uM.uSunCol.value.copy(sd); else uM.uSunCol.value.set(3, 2.8, 2.4); uM.uRollA.value = e.roll + a.roll * .2 + e.yaw * .3;
     // chase: a little radial blur that grows with speed, centred on the direction of flight
-    uM.uChase.value.set(.5, .5, 0, 0); if (!ck) { sun.copy(a.gammaDir).applyQuaternion(q1); if (sun.z < -.2) { uM.uChase.value.x = THREE.MathUtils.clamp(sun.x / -sun.z * pr[0] * .5 + .5, .2, .8); uM.uChase.value.y = THREE.MathUtils.clamp(sun.y / -sun.z * pr[5] * .5 + .5, .2, .8); } uM.uChase.value.z = .017 * sm(a.tas, 170, 450) * (ctx.settings.motion ?? 1) * (sun.z < -.2 ? 1 : 0); }
+    uM.uChase.value.set(.5, .5, 0, 0); if (!ck) { sun.copy(a.gammaDir).applyQuaternion(q1); if (sun.z < -.2) { uM.uChase.value.x = THREE.MathUtils.clamp(sun.x / -sun.z * pr[0] * .5 + .5, .2, .8); uM.uChase.value.y = THREE.MathUtils.clamp(sun.y / -sun.z * pr[5] * .5 + .5, .2, .8); } uM.uChase.value.z = .017 * sm(a.tas, 170, 450) * (ctx.settings.motion ?? 1) * (sun.z < -.2 ? 1 : 0) * (ctx.expo?.blur ?? 1); }
+    uSt.uExpo.value.set(ctx.expo?.bias ?? 1, ctx.expo?.min ?? .22, ctx.expo?.max ?? 140);
   }
   const m1 = new THREE.Matrix4(), q1 = new THREE.Quaternion();
 

@@ -7,6 +7,7 @@
 //  The camera is built from the jet's own interpolated pose plus smoothed offsets, so it can never jitter against the jet.
 import * as THREE from 'three';
 import { spring } from './input.js';
+import { readDisplayQuad, solveFraming, glassTransform } from '../ui/framing.js';
 const { clamp, smoothstep, lerp } = THREE.MathUtils, D = Math.PI / 180, G = 9.80665;
 const ANCHOR = new THREE.Vector3(0, -1.05, 5.2), UP = new THREE.Vector3(0, 1, 0);
 
@@ -17,6 +18,17 @@ export function create(ctx) {
   const dist = { x: 18, v: 0 }, fov = { x: 62, v: 0 }, sp = { x: 0, v: 0 }, hx = { x: 0, v: 0 }, hy = { x: 0, v: 0 }, hz = { x: 0, v: 0 }, hr = { x: 0, v: 0 }, hf = { x: 70, v: 0 };
   const rm = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   let clockH = 0, lift = 0, cold = true, headCold = true, crashT = -1, lastFov = NaN, baseFov = null, clock = 0;
+  const frameGoal = { yaw: 0, pitch: 0, fov: 70, eye: new THREE.Vector3(), active: false, key: '' };
+  let display = null;
+  // Looking at the glass (menu, pause, debrief): one eased move from wherever the pilot looked, and one back. It is laid over the flight springs, which keep running underneath.
+  const pose = () => ({ yaw: 0, pitch: 0, fov: 70, roll: 0, eye: new THREE.Vector3() }), from = pose(), now = pose(), ptr = { x: 0, y: 0, sx: 0, sy: 0 };
+  let glass = false, gt = 0, out = 0, outFor = 1, outYaw = 0, outPitch = 0, looking = false, wroteY = NaN, wroteP = NaN;
+  const copyPose = (a, b) => { a.yaw = b.yaw; a.pitch = b.pitch; a.fov = b.fov; a.roll = b.roll; a.eye.copy(b.eye); };
+  const ease = k => k * k * k * (k * (k * 6 - 15) + 10);
+  if (typeof addEventListener === 'function') addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; ptr.x = clamp(e.clientX / innerWidth * 2 - 1, -1, 1); ptr.y = clamp(e.clientY / innerHeight * 2 - 1, -1, 1); }, { passive: true });
+  const atGlass = () => { const s = ctx.game.state; display ||= readDisplayQuad(ctx.cockpitScene); return !!display && (s === 'paused' || s === 'complete' || (s === 'menu' && ctx.game.attract)); };
+  // the part of the 2560x1024 display that a menu page uses: all of it, or its first portal on a phone held upright
+  const glassRect = () => ctx.cssSize.x < 600 ? { x: 0, y: 128, w: 640, h: 896 } : { x: 0, y: 0, w: 2560, h: 1024 };
   const motion = () => rm?.matches ? 0 : clamp(set.motion ?? 1, 0, 2), info = { dist: 0, fov: 0, shake: 0 }; let frameX = 0;
   const WR = 6.2, WP = 6; // follow stiffness (rad/s): roll, pitch/yaw
 
@@ -45,8 +57,23 @@ export function create(ctx) {
   const ground = (x, z) => Math.max(0, ctx.sys.terrain?.heightAt(x, z) ?? 0);
 
   const api = {
-    info, frame(yaw) { frameX = yaw; }, // turn the outside camera so the jet sits off centre (menu)
+    info, frame(yaw, viewport, safe) { if (yaw && typeof yaw === 'object') return api.frameRect(yaw, viewport, safe); frameX = yaw; frameGoal.active = false; }, // turn the outside camera so the jet sits off centre (menu)
+    frameRect(rect, viewport, safe = {}) {
+      display ||= readDisplayQuad(ctx.cockpitScene);
+      const v = viewport || { w: ctx.cssSize.x, h: ctx.cssSize.y }, vw = v.w || v.x || 1, vh = v.h || v.y || 1;
+      const key = [rect.x, rect.y, rect.w, rect.h, vw, vh, safe.left || 0, safe.right || 0, safe.top || 0, safe.bottom || 0].join('|');
+      if (frameGoal.active && frameGoal.key === key) return { yaw: frameGoal.yaw, pitch: frameGoal.pitch, fov: frameGoal.fov, eye: frameGoal.eye.toArray(), projectedCorners: frameGoal.projectedCorners, box: frameGoal.box, target: frameGoal.target };
+      if (!display) throw new Error('PCD display quad not found');
+      const solved = solveFraming(display, rect, { w: vw, h: vh }, safe, { eye: [vw < 600 ? clamp((rect.x + rect.w / 2 - 1280) / 2560 * 1.016, -.22, .22) : 0, 0, 0], yaw: 0, pitch: -.4, fov: 46, roll: 0 });
+      frameGoal.yaw = solved.yaw; frameGoal.pitch = solved.pitch; frameGoal.fov = solved.fov; frameGoal.eye.fromArray(solved.eye); frameGoal.projectedCorners = solved.projectedCorners; frameGoal.box = solved.box; frameGoal.target = solved.target; frameGoal.key = key; frameGoal.active = true;
+      return { yaw: solved.yaw, pitch: solved.pitch, fov: solved.fov, eye: solved.eye.slice(), projectedCorners: solved.projectedCorners, box: solved.box, target: solved.target };
+    },
     snap() { cold = true; headCold = true; crashT = -1; },
+    // the way back from the glass to a look direction; returns the seconds it takes (0: nothing to do)
+    leave(yaw, pitch, seconds) { if (!glass || ctx.view !== 'cockpit' || rm?.matches) { out = 0; return 0; } copyPose(from, now); outYaw = yaw; outPitch = pitch; out = outFor = seconds; looking = false; wroteY = NaN; return seconds; },
+    glassMatrix() { return display ? glassTransform(display, ctx.cockpitCamera, ctx.cssSize.x, ctx.cssSize.y) : ''; }, // CSS matrix that lays a 2560x1024 element over the glass
+    rejoin() { frameGoal.active = false; headCold = true; lastFov = head.fov; }, // back from a mode with its own camera: the head state was put back from outside
+    get atGlass() { return glass || out > 0; },
     enter() { api.snap(); axes(); settle(); if (!rm?.matches) { dist.x *= .66; fov.x += 5; } },
     update(dt) {
       if (ac.crashed) return crash(dt); if (crashT >= 0) { crashT = -1; cold = true; }
@@ -65,7 +92,7 @@ export function create(ctx) {
       place(dt, false);
     },
     head(dt) { // cockpit: the head has mass, the neck gives a little
-      const m = motion(), mv = Math.min(1, m), yaw = head.yaw, pit = head.pitch; if (ctx.view !== 'cockpit' || ac.crashed) { headCold = true; return; }
+      const m = motion(), mv = Math.min(1, m), yaw = head.yaw, pit = head.pitch; if (ctx.view !== 'cockpit' || ac.crashed) { headCold = true; glass = false; out = 0; return; }
       axes(); const ax = pathAccel(), cold = headCold; headCold = false;
       if (head.fov !== lastFov) { if (baseFov === null && Math.abs(head.fov - 70) < 1e-6) baseFov = set.fov || 70; else baseFov = head.fov; } else if (set.fov) baseFov = set.fov;
       const g1 = clamp(ac.g - 1, -3, 8), side = ac.omega.z * .7;
@@ -78,8 +105,27 @@ export function create(ctx) {
       const lean = Math.sign(yaw) * smoothstep(Math.abs(yaw), 75 * D, 150 * D), cp = Math.cos(pit), spn = Math.sin(pit), py = .08 * cp + .07 * spn, pz = .08 * spn - .07 * cp; // rotated (0,.08,-.07)
       head.off.set(hx.x + Math.sin(yaw) * pz - lean * .07 + n(8.7, 12.1, 15.3, 1) * .0022 * b, hy.x + py - .08 + n(9.1, 11.3, 14.9, 2.7) * .003 * b, hz.x + Math.cos(yaw) * pz + .07 - Math.abs(lean) * .05);
       head.roll = hr.x + n(7.9, 10.7, 13.9, 5.1) * .16 * D * b; lastFov = head.fov = hf.x;
+      lookAtGlass(dt, cold); lastFov = head.fov;
     },
   };
+  function lookAtGlass(dt, cold) {
+    const auto = atGlass(), want = auto || (frameGoal.active && ctx.game.state !== 'playing');
+    if (want) {
+      if (auto) { const s = ctx.cssSize; api.frameRect(glassRect(), { w: s.x, h: s.y }, { top: 12, bottom: 12, left: 12, right: 12 }); }
+      if (!glass) { copyPose(from, { yaw: head.yaw, pitch: head.pitch, fov: head.fov, roll: head.roll, eye: head.off }); if (out > 0) copyPose(from, now); gt = cold ? 1 : 0; glass = true; out = 0; }
+      gt = rm?.matches ? 1 : Math.min(1, gt + dt / 1.1); const e = ease(gt), k = 1 - Math.exp(-dt * 3), m = motion();
+      ptr.sx += (ptr.x * m - ptr.sx) * k; ptr.sy += (ptr.y * m - ptr.sy) * k; // leaning a little with the pointer gives the glass depth
+      now.yaw = lerp(from.yaw, frameGoal.yaw, e); now.pitch = lerp(from.pitch, frameGoal.pitch, e); now.fov = lerp(from.fov, frameGoal.fov, e); now.roll = lerp(from.roll, 0, e);
+      now.eye.copy(from.eye).lerp(frameGoal.eye, e); now.eye.x += ptr.sx * .006 * e; now.eye.y -= ptr.sy * .004 * e;
+      head.yaw = now.yaw; head.pitch = now.pitch; head.fov = now.fov; head.roll = now.roll; head.off.copy(now.eye); return;
+    }
+    glass = false; if (out <= 0) return;
+    // the player's own head movement wins at once; flying the jet only hurries the move along
+    if (Math.abs(head.yaw - wroteY) + Math.abs(head.pitch - wroteP) > .0015) looking = true;
+    const I = ctx.input, busy = looking || Math.abs(I.stick.x) + Math.abs(I.stick.y) + Math.abs(I.pedals) > .02; out = Math.max(0, out - dt * (busy ? 3 : 1)); const e = ease(1 - out / outFor);
+    if (!looking) { now.yaw = lerp(from.yaw, outYaw, e); now.pitch = lerp(from.pitch, outPitch, e); wroteY = head.yaw = now.yaw; wroteP = head.pitch = now.pitch; } else { now.yaw = head.yaw; now.pitch = head.pitch; }
+    now.fov = head.fov = lerp(from.fov, head.fov, e); now.roll = head.roll = lerp(from.roll, head.roll, e); now.eye.copy(from.eye).lerp(head.off, e); head.off.copy(now.eye);
+  }
   function axis(x, k, w, dt) { const e = Math.exp(-w * dt), q = (wC[k] + w * x) * dt, n = (x + q) * e; wC[k] = (wC[k] - w * q) * e; return n - x; }
   function settle() { cold = false; const ax = pathAccel(); lead.set(0, 0, 0); target(0); qC.copy(qT); wC.set(0, 0, 0); slide.copy(An).multiplyScalar(-.02); if (slide.length() > 2.3) slide.setLength(2.3); slideV.set(0, 0, 0); dist.x = wantDist(ax); dist.v = 0; fov.x = wantFov(ax); fov.v = 0; lookIn.set(0, 0); lift = 0; }
   function place(dt) {

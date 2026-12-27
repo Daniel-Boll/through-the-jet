@@ -1,0 +1,32 @@
+// Settings, Controls and About. Run with tools/shot.mjs --root <dir> --live --eval "$(cat tests/ui-b.js)".
+const wait = ms => new Promise(r => setTimeout(r, ms)), R = {}, E = [], D = ctx.sys.displays, S = ctx.settings;
+const btn = id => document.querySelector(`[data-id="${id}"]`), focused = () => document.querySelector('.glass-controls .focused')?.dataset.id;
+const open = async id => { const b = btn(id); if (!b) { E.push('missing ' + id); return; } b.click(); await wait(110); const e = D.checkMenuLayout(); if (e.length) E.push(id, ...e); };
+const key = async code => { dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true })); await wait(90); };
+const near = (a, b) => Math.abs(a - b) < 1e-6, stored = () => JSON.parse(localStorage.getItem('through-the-jet') || '{}');
+const drag = async (id, q, end = 'pointerup') => { const b = btn(id), r = b.getBoundingClientRect(), ev = (type, k) => b.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, clientX: r.left + r.width * k, clientY: r.top + r.height / 2 })); ev('pointerdown', .5); ev('pointermove', q); const same = btn(id) === b; ev(end, q); await wait(110); return same; };
+await open('settings');
+for (const id of ['tabHandling', 'tabPicture', 'tabSound', 'tabHelmet']) await open(id);
+R.focusStays = focused() === 'tabHelmet';
+R.dragKeepsButton = await drag('strength', .25); R.strength = near(ctx.hmd.strength, .25) && near(stored().strength, .25);
+await drag('strength', .8, 'pointercancel'); const v = ctx.hmd.strength; btn('strength').dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: 0 })); R.cancelEndsDrag = near(ctx.hmd.strength, v);
+await open('polarityBlack'); R.black = ctx.hmd.polarity === 'black'; await open('polarityBlack'); R.blackAgain = ctx.hmd.polarity === 'black'; await open('polarityWhite');
+await open('fieldReal'); R.real = ctx.hmd.field === 'real'; await open('fieldVisor');
+await open('nightCam'); R.night = ctx.hmd.nightCam === true && focused() === 'nightCam'; await open('nightCam'); R.nightOff = ctx.hmd.nightCam === false;
+await open('tabHandling'); await drag('sensitivity', .5); const s0 = S.sensitivity; btn('sensitivity').focus(); await key('ArrowRight'); R.keyStep = near(S.sensitivity, s0 + .05);
+await open('mouseFly'); R.mouse = S.mouseMode === 'fly' && stored().mouseMode === 'fly'; await open('mouseLook');
+await open('invertY'); R.invert = S.invertY === true && stored().invertY === true; await open('invertY'); await open('autoGcas'); R.gcas = S.autoGcas === false; await open('autoGcas');
+await open('tabPicture'); await drag('motion', .5); R.motionIsNumber = near(stored().motion, .5); await drag('motion', 1);
+const t0 = ctx.env.tod; await drag('tod', .5); R.tod = Math.abs(ctx.env.tod - 12) < .3; ctx.actions.setTod(t0);
+await open('tabSound'); await drag('volume', .5); R.volume = near(S.volume, .5); await open('muted'); R.muted = S.muted === true; await open('muted');
+R.savedKeys = Object.keys(stored()).sort().join() === 'autoGcas,invertY,motion,mouseMode,muted,sensitivity,strength,view,voice,volume';
+R.savedTypes = ['sensitivity', 'motion', 'volume', 'strength'].every(k => typeof stored()[k] === 'number') && ['invertY', 'autoGcas', 'muted', 'voice'].every(k => typeof stored()[k] === 'boolean');
+await key('Escape'); R.backFocus = focused() === 'settings';
+const before = ctx.input.device; await open('controls'); for (const id of ['devicePad', 'deviceTouch', 'deviceMouse']) await open(id);
+R.deviceUntouched = ctx.input.device === before; let pages = 1; while (btn('controlsNext') && pages < 6) { const a = JSON.stringify(D.menuTargets().length); await open('controlsNext'); pages++; } R.controlPages = pages;
+await open('back'); await open('about'); await open('aboutCameras');
+const px = new Uint8Array(200 * 200 * 4), seen = []; for (let i = 0; i < 6; i++) { await open('camera' + i); const p = D.menuPictures().find(q => q.kind === 'camera'); ctx.renderer.readRenderTargetPixels(D.pcdTarget, p.x + 30, 1024 - p.y - p.h + 30, 200, 200, px); let h = 0; for (let k = 0; k < px.length; k += 4) h = (h * 31 + (px[k] >> 4)) >>> 0; seen.push(h); }
+R.sixPictures = new Set(seen).size === 6;
+await open('back'); btn('mission').focus(); await key('ArrowRight'); R.right = focused(); await key('ArrowDown'); R.down = focused(); R.arrows = R.right === 'free' || ctx.cssSize.x < 600;
+ctx.actions.start('mission'); await wait(300); ctx.actions.pause(true); await wait(200); await open('settings'); await open('back'); R.pauseBack = focused() === 'settings' && ctx.game.state === 'paused'; ctx.actions.menu(); await wait(150);
+R.failed = Object.keys(R).filter(k => R[k] === false); R.errors = E; return R;

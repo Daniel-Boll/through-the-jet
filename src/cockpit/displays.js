@@ -9,6 +9,11 @@ import * as THREE from 'three';
 import { COMMON, PRECISION } from '../core/glsl.js';
 import { Vec } from '../hmd/vector.js';
 
+const VISOR_HALF = 30; // half height, in degrees, of the helmet picture on the settings page
+// The jet from the side: measured fuselage stations in metres, y up. Cameras: station, height, direction (docs/cockpit-airframe.md B2-B8).
+const SIDE_TOP = [[0, 0], [.25, .12], [.5, .23], [1, .4], [1.3, .48], [1.75, .62], [2.2, .98], [2.7, 1.34], [3.3, 1.55], [3.9, 1.52], [4.5, 1.36], [5.1, 1.24], [6.25, 1.18], [7.5, 1.12], [9, 1.07], [11, 1.01], [12.5, .95], [13.34, .9], [14.02, .62]];
+const SIDE_BOT = [[0, 0], [.25, -.13], [.5, -.23], [1.13, -.44], [1.7, -.61], [2, -.58], [2.6, -.56], [4, -.64], [5.5, -.7], [6.25, -.81], [8.25, -.83], [10, -.86], [11, -1.07], [11.75, -.9], [12.5, -.7], [13.34, -.48], [14.02, -.12]];
+const SKIN_CAMERAS = [[1.58, .62, 135], [6.36, 1.17, 45], [6, -.8, 225], [6.7, -.82, 315], [1.94, -.13], [1.94, -.13]];
 const W = 2560, H = 1024, TOP = 144, PW = 640, MAIN = 632, SUB = 248, N = 768, SIZE = 96000;
 const D = Math.PI / 180, NM = 1852, KT = 1.943844, FT = 3.28084, LB = 2.20462, clamp = THREE.MathUtils.clamp;
 const hex = h => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
@@ -116,7 +121,7 @@ export function create(ctx) {
 
   // ------------------------------------------------------------ tactical situation display
   const outX = new Float32Array(2); let mx = 0, my = 0, mk_ = 1; const toMap = (x, z) => { const dx = x - ac.pos.x, dz = z - ac.pos.z, s = Math.sin(ac.heading), c = Math.cos(ac.heading); outX[0] = mx + (dx * c + dz * s) / mk_; outX[1] = my - (dx * s - dz * c) / mk_; };
-  function setMap(m, x, y, w, h, cx, cy, mpp) { place(m, x, y, w, h); const u = m.material.uniforms; u.uC.value.set(X0 + cx, H - Y0 - cy); u.uOwn.value.set(ac.pos.x, ac.pos.z); u.uHd.value.set(Math.cos(ac.heading), Math.sin(ac.heading)); u.uMpp.value = mpp; u.uAlt.value = ac.pos.y; mx = cx; my = cy; mk_ = mpp; }
+  function setMap(m, x, y, w, h, cx, cy, mpp, mapHeading = ac.heading) { place(m, x, y, w, h); const u = m.material.uniforms; u.uC.value.set(X0 + cx, H - Y0 - cy); u.uOwn.value.set(ac.pos.x, ac.pos.z); u.uHd.value.set(Math.cos(mapHeading), Math.sin(mapHeading)); u.uMpp.value = mpp; u.uAlt.value = ac.pos.y; mx = cx; my = cy; mk_ = mpp; }
   function mapSymbols(w, h, s, labels) {
     const g = ctx.game.gates; let px = 0, py = 0, pv = false; for (let i = 0; i < g.length; i++) { toMap(g[i].pos.x, g[i].pos.z); const x = outX[0], y = outX[1], inn = x > 14 && x < w - 14 && y > 46 && y < h - 14; if (pv && inn) ln(px, py, x, y, g[i].passed ? DIM : WHITE, 2.5); if (inn) { const c = g[i].passed ? GREY : g[i].next ? MAG : WHITE; fill(x - s * .62, y - s * .62, s * 1.24, s * 1.24, BLACK, s * .62); ink(c); V.circle(x, y, s * .62, 2.5); if (labels) Q(i + 1, x, y + s * .28, s * .56, c, .5); } px = x; py = y; pv = inn; }
     for (let i = 0; i < ctx.tracks.length; i++) { const t = ctx.tracks[i]; if (!t.alive || t.kind === 'waypoint') continue; toMap(t.pos.x, t.pos.z); const x = outX[0], y = outX[1]; if (x < 16 || x > w - 16 || y < 48 || y > h - 16) continue; const hs_ = t.side === 'hostile', c = hs_ ? RED : t.side === 'friend' ? GREEN : YEL, q = s * (labels ? .62 : .5);
@@ -169,6 +174,13 @@ export function create(ctx) {
     f3.normalize(); const k = eTrack ? .75 : .25; aim.lerp(f3, aim.dot(f3) < .97 ? k : 1).normalize(); fov += (want - fov) * .3; b3.copy(aim).applyQuaternion(qi.copy(ac.quat).invert()); eAz = Math.atan2(b3.x, -b3.z) / D; eEl = Math.asin(clamp(b3.y, -1, 1)) / D;
     r3v.crossVectors(aim, u3.set(0, 1, 0)).normalize(); u3.crossVectors(r3v, aim); u.uEye.value.copy(ac.pos); u.uF.value.copy(aim); u.uR.value.copy(r3v); u.uU.value.copy(u3); u.uTan.value = Math.tan(fov * D / 2); u.uFrame.value = ctx.frame % 997; u.uPol.value = hmd.polarity === 'black' ? 1 : 0; return fov;
   }
+  const RT = Math.SQRT1_2, SKIN_DIRS = [[0, RT, -RT], [0, RT, RT], [0, -RT, -RT], [0, -RT, RT], [-1, 0, 0], [1, 0, 0]]; // a cube turned 45 degrees about the wings, as in post-ir.js
+  function aimPicture(u, p) {
+    if (p.camera == null) return aimEots(u);
+    const helmet = p.camera === 'helmet', d = helmet ? [0, -.16, -1] : SKIN_DIRS[p.camera];
+    f3.set(d[0], d[1], d[2]).applyQuaternion(ac.quat).normalize(); r3v.set(1, 0, 0).applyQuaternion(ac.quat); if (Math.abs(r3v.dot(f3)) > .5) r3v.crossVectors(f3, u3.set(0, 1, 0).applyQuaternion(ac.quat)); r3v.normalize(); u3.crossVectors(r3v, f3).normalize(); if (p.camera === 1 || p.camera === 3) { r3v.negate(); u3.negate(); }
+    u.uEye.value.copy(ac.pos); u.uF.value.copy(f3); u.uR.value.copy(r3v); u.uU.value.copy(u3); u.uTan.value = Math.tan((helmet ? VISOR_HALF : 47.5) * D); u.uFrame.value = ctx.frame % 997; u.uPol.value = hmd.polarity === 'black' ? 1 : 0;
+  }
   function blobs(u, x, y, w, h, pano, tan) { // tracks as hot shapes in an IR picture
     const B = u.uBlob.value; let n = 0; const F = u.uF.value, R = u.uR.value, U = u.uU.value; for (let j = 0; j < 2 * ctx.tracks.length && n < 8; j++) { const t = ctx.tracks[j % ctx.tracks.length]; if (!t.alive || t.kind === 'waypoint' || (t.kind === 'missile') !== (j < ctx.tracks.length)) continue; b3.copy(t.pos).sub(ac.pos); const d = b3.length(), size = t.kind === 'carrier' ? 160 : t.kind === 'missile' ? 5 : 6; b3.divideScalar(d); let px, py, pr;
       if (pano) { const a = Math.atan2(b3.dot(R), b3.dot(F)) / Math.PI, e = Math.asin(clamp(b3.y, -1, 1)) / D; if (e > 34 || e < -62) continue; px = (a + 1) / 2 * w; py = ((e + 14) / 50 + 1) / 2 * h; pr = clamp(size / d / D / 100 * h, 2.4, 13); } else { const z = b3.dot(F); if (z < .05) continue; px = w / 2 + b3.dot(R) / z / tan * h / 2; py = h / 2 + b3.dot(U) / z / tan * h / 2; if (px < -60 || px > w + 60 || py < -60 || py > h + 60) continue; pr = Math.max(2.2, size / d / tan * h / 2); }
@@ -211,21 +223,267 @@ export function create(ctx) {
     fill(0, 420, 512, 92, BLACK); T('M', 20, 478, 24, GREY); Q(ac.mach, 140, 478, 30, WHITE, 1, 2); T('29.92', 256, 478, 30, CYAN, .5); T('IN', 326, 478, 18, GREY); T('G', 396, 478, 24, GREY); Q(ac.g, 494, 478, 30, WHITE, 1, 1);
   }
 
+  // Menu pages are rendered into the same PCD target as the avionics.  The DOM
+  // owns input and accessibility, while this layer owns the pixels and focus
+  // state.  A page can take the whole display and may leave a live data column
+  // visible beside its content.
+  const menuRenderers = new Map();
+  const menuTargets = [], layoutBoxes = [], menuPictures = [];
+  let menuPage = 'home', takeover = false, menuDirty = true, menuFocus = '', menuHover = '', menuDragging = false;
+  const textCanvas = document.createElement('canvas'); textCanvas.width = W; textCanvas.height = H; const textCtx = textCanvas.getContext('2d');
+  const textTexture = new THREE.CanvasTexture(textCanvas); textTexture.colorSpace = THREE.SRGBColorSpace; textTexture.minFilter = THREE.LinearFilter; textTexture.magFilter = THREE.LinearFilter;
+  const textMat = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { t: { value: textTexture } }, vertexShader: 'out vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position,1.);}', fragmentShader: 'uniform sampler2D t;in vec2 vUv;layout(location=0) out vec4 o;void main(){o=texture(t,vUv);}', transparent: true, depthTest: false, depthWrite: false });
+  const textMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), textMat); textMesh.frustumCulled = false; textMesh.renderOrder = 20; textMesh.visible = false; V.scene.add(textMesh);
+  const richText = [];
+  const cssColor = (c, a = 1) => `rgba(${Math.round(clamp(c[0], 0, 1) * 255)},${Math.round(clamp(c[1], 0, 1) * 255)},${Math.round(clamp(c[2], 0, 1) * 255)},${a})`;
+  const FONT = 'B612Embedded, B612, system-ui, sans-serif';
+  const textWidth = (s, size, weight = 400) => { textCtx.font = `${weight} ${size}px ${FONT}`; return textCtx.measureText(String(s)).width; }; // the face that is really drawn, not the stroke font
+  const rich = (s, x, y, size, c = WHITE, weight = 400, align = 'left') => { const text = String(s), width = textWidth(text, size, weight), tx = align === 'center' ? x - width / 2 : align === 'right' ? x - width : x; richText.push({ s: text, x, y, size, c, weight, align }); layoutBoxes.push({ id: `text:${layoutBoxes.length}:${text.slice(0, 18)}`, x: tx, y: y - size * .94, w: width, h: size * 1.08, kind: 'text', textWidth: width, background: '' }); };
+  const menuInk = { active: CYAN, text: WHITE, muted: WHITE, rule: RULE, selected: GREEN, warning: YEL, back: BG };
+  const wrap = (s, max, size) => { const out = [], words = String(s ?? '').split(/\s+/); let line = ''; for (const word of words) { const next = line ? line + ' ' + word : word; if (textWidth(next, size) > max && line) { out.push(line); line = word; } else line = next; } if (line) out.push(line); return out; };
+  const target = (id, x, y, w, h, label, disabled = false, drawn = false) => { menuTargets.push({ id, x, y, w, h, label, disabled, drawn }); layoutBoxes.push({ id, x, y, w, h, kind: 'target', drawn }); };
+  const box = (id, x, y, w, h, kind = 'shape', background = '') => layoutBoxes.push({ id, x, y, w, h, kind, background });
+  const clipped = (a, b, x, y, w, h) => {
+    let x0 = a[0], y0 = a[1], x1 = b[0], y1 = b[1], t0 = 0, t1 = 1, dx = x1 - x0, dy = y1 - y0;
+    const edge = (p, q) => { if (Math.abs(p) < 1e-6) return q >= 0; const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } return true; };
+    if (!edge(-dx, x0 - x) || !edge(dx, x + w - x0) || !edge(-dy, y0 - y) || !edge(dy, y + h - y0) || t0 > t1) return null;
+    return [x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy];
+  };
+  const drawMapOverlay = p => {
+    const { x, y, w, h, routePixels, pathPixels, planned, ownPixel, routeEnabled } = p;
+    const segment = (a, b, c, lw) => { const q = clipped(a, b, x, y, w, h); if (q) ln(q[0], q[1], q[2], q[3], c, lw); };
+    if (routeEnabled) {
+      for (let i = 1; i < routePixels.length; i++) segment(routePixels[i - 1], routePixels[i], MAG, 4);
+      for (let i = 0; i < routePixels.length; i++) {
+        const q = routePixels[i], g = planned[i], r = Math.max(7, Math.min(18, (g.radius || 165) / p.mpp));
+        if (q[0] < x || q[0] > x + w || q[1] < y || q[1] > y + h) continue;
+        const rr = Math.max(2, Math.min(r, q[0] - x, x + w - q[0], q[1] - y, y + h - q[1]));
+        const c = g.missed ? RED : g.passed ? GREEN : g.next ? MAG : WHITE; ink(c); V.circle(q[0], q[1], rr, 2.5);
+        if (g.passed && !g.missed) fill(q[0] - rr * .32, q[1] - rr * .32, rr * .64, rr * .64, GREEN, rr * .32);
+        if (g.missed) { ln(q[0] - rr * .55, q[1] - rr * .55, q[0] + rr * .55, q[1] + rr * .55, RED, 3); ln(q[0] + rr * .55, q[1] - rr * .55, q[0] - rr * .55, q[1] + rr * .55, RED, 3); }
+        if (p.w > 700 || i === 0 || i === routePixels.length - 1) Q(i + 1, q[0], q[1] - 17, 24, WHITE, .5);
+      }
+    }
+    for (const [c, lw] of [[BLACK, 9], [GREEN, 4]]) for (let i = 1; i < pathPixels.length; i++) segment(pathPixels[i - 1], pathPixels[i], c, lw); // the whole dark edge first, or each piece hides the one before
+    if (ownPixel && ownPixel[0] >= x && ownPixel[0] <= x + w && ownPixel[1] >= y && ownPixel[1] <= y + h) {
+      const angle = ac.heading - p.mapHeading; V.frame(X0 + ownPixel[0], H - Y0 - ownPixel[1], 1, Math.cos(angle), Math.sin(angle), -1); jet(0, 0, 1.25, CYAN, 3); org(X0, Y0);
+    }
+  };
+  const drawCameraOverlay = p => {
+    const { x, y, w, h } = p, cx = x + w * .5, cy = y + h * .5;
+    if (p.camera === 'helmet') { // as post.js mixes it: strength, night level, and the real 40 x 30 degree field
+      const level = clamp((hmd.strength ?? 1) * (hmd.brightness ?? 1) * (1 - .4 * ctx.U.uNight.value), 0, 1); if (level < .99) fill(x, y, w, h, BLACK, 0, 1 - level);
+      if (hmd.field === 'real') { const k = h * .5 / Math.tan(VISOR_HALF * D), a = Math.tan(20 * D) * k, b = Math.tan(15 * D) * k; fill(x, y, w, h * .5 - b, BLACK, 0, .93); fill(x, cy + b, w, h * .5 - b, BLACK, 0, .93); fill(x, cy - b, w * .5 - a, 2 * b, BLACK, 0, .93); fill(cx + a, cy - b, w * .5 - a, 2 * b, BLACK, 0, .93); frameBox(cx - a, cy - b, 2 * a, 2 * b, GREY, 2); }
+    } else if (p.camera == null) {
+      const arm = Math.min(w, h) * .12; ln(cx - arm, cy, cx - arm * .35, cy, GREEN, 2.5); ln(cx + arm * .35, cy, cx + arm, cy, GREEN, 2.5); ln(cx, cy - arm, cx, cy - arm * .35, GREEN, 2.5); ln(cx, cy + arm * .35, cx, cy + arm, GREEN, 2.5);
+      fill(x, y, w, 42, BLACK, 0, .72); T('TFLIR', x + 16, y + 30, 18, WHITE);
+    }
+    frameBox(x, y, w, h, RULE, 3);
+  };
+  const toolkit = {
+    W, H, colors: menuInk,
+    clear(c = BG) { fill(0, 0, W, H, c); },
+    fill(x, y, w, h, c = BG, alpha = 1) { fill(x, y, w, h, c, 0, alpha); box(`fill:${x}:${y}:${w}:${h}`, x, y, w, h, 'background'); },
+    frame(x, y, w, h, c = RULE, lw = 2) { frameBox(x, y, w, h, c, lw); box(`frame:${x}:${y}:${w}:${h}`, x, y, w, h, 'shape'); },
+    line(x, y, w, c = RULE, lw = 2) { ln(x, y, x + w, y, c, lw); },
+    circle(x, y, r, c = CYAN, lw = 2) { ink(c); V.circle(x, y, r, lw); },
+    disc(x, y, r, c = CYAN) { fill(x - r, y - r, 2 * r, 2 * r, c, r); box(`disc:${x}:${y}:${r}`, x - r, y - r, 2 * r, 2 * r, 'mark'); },
+    cross(x, y, r, c = RED, lw = 3) { ln(x - r, y - r, x + r, y + r, c, lw); ln(x + r, y - r, x - r, y + r, c, lw); },
+    pathSample(x, y, c = GREEN) { ln(x, y, x + 28, y, BLACK, 8); ln(x, y, x + 28, y, c, 4); },
+    textWidth,
+    label(s, x, y, size = 22, c = WHITE, al = 0) { rich(s, x, y, size, c, 400, al ? 'right' : 'left'); return textWidth(s, size); },
+    sentence(s, x, y, max = 500, size = 24, c = WHITE, leading = 1.35) { let yy = y; for (const line of wrap(String(s ?? ''), max, size)) { rich(line, x, yy, size, c); yy += size * leading; } return yy; },
+    rich,
+    box,
+    button(id, s, x, y, w, h = 56, state = '', size = 28, center = false) {
+      const on = state === 'selected', off = state === 'disabled', lit = !off && (state === 'focus' || state === 'hover' || menuFocus === id || menuHover === id), c = off ? DIM : lit ? WHITE : CYAN;
+      if (location.search.includes('test') && textWidth(s, size, 700) > w - (center ? 16 : 34)) console.error('UI text leaves box', id, s, w);
+      fill(x, y, w, h, on ? CYAN : BG, 0, .92); frameBox(x, y, w, h, c, lit ? 5 : 2);
+      rich(s, center ? x + w / 2 : x + 18, y + h * .5 + size * .36, size, on ? BLACK : c, 700, center ? 'center' : 'left'); target(id, x, y, w, h, s, off, true);
+    },
+    choice(id, s, x, y, w, selected = false, h = 66, size = 28) { this.button(id, s, x, y, w, h, selected ? 'selected' : '', size, true); },
+    // rows of a settings page: 82, 66 and 46 high; the white line under a name marks the focus
+    slider(id, s, x, y, w, value = .5, valueText = '', size = 30) {
+      const v = clamp(Number(value) || 0, 0, 1), lit = menuFocus === id || menuHover === id, kx = x + 8 + (w - 16) * v;
+      rich(s, x, y + 30, size, WHITE, 400); rich(valueText || `${Math.round(v * 100)}%`, x + w, y + 30, size, CYAN, 700, 'right');
+      fill(x, y + 56, w, 8, [.10, .15, .17], 4); fill(x, y + 56, Math.max(8, kx - x), 8, CYAN, 4); fill(kx - 9, y + 44, 18, 32, lit ? WHITE : CYAN, 4); if (lit) frameBox(kx - 15, y + 38, 30, 44, WHITE, 3);
+      target(id, x, y, w, 82, s, false, true);
+    },
+    switch(id, s, x, y, w, on = false, size = 30) {
+      const lit = menuFocus === id || menuHover === id, sx = x + w - 104;
+      rich(s, x, y + 44, size, WHITE, 400); rich(on ? 'On' : 'Off', sx - 20, y + 44, size, on ? CYAN : WHITE, 700, 'right');
+      fill(sx, y + 12, 104, 44, on ? CYAN : BG, 22); ink(lit ? WHITE : on ? CYAN : GREY); V.rect(sx, y + 12, 104, 44, lit ? 5 : 2); fill(sx + (on ? 66 : 8), y + 19, 30, 30, on ? BLACK : WHITE, 15);
+      target(id, x, y, w, 68, `${s}, ${on ? 'on' : 'off'}`, false, true);
+    },
+    infoRow(s, x, y, w, values = [], size = 28) {
+      const vals = Array.isArray(values) ? values : [values], widths = vals.map(v => Math.max(48, textWidth(v, size - 3, 700) + 24)); let kx = x + w - widths.reduce((a, b) => a + b, 0) - (vals.length - 1) * 8, text = String(s);
+      if (textWidth(text, size) > kx - x - 16) text = text.split(/[,:(]/)[0].trim();
+      rich(text, x, y + 32, size, WHITE, 400); vals.forEach((v, i) => { frameBox(kx, y + 3, widths[i], 38, GREY, 2); rich(v, kx + widths[i] / 2, y + 31, size - 3, CYAN, 700, 'center'); kx += widths[i] + 8; });
+    },
+    picture(id, x, y, w, h, caption = 'LIVE') { frameBox(x, y, w, h, RULE, 2); T(caption, x + 14, y + 28, 17, CYAN); box(`picture:${id}`, x, y, w, h, 'background', id); target(id, x, y, w, h, caption, true); },
+    polyline(points, c = RULE, lw = 2) { for (let i = 1; i < points.length; i++) ln(points[i - 1][0], points[i - 1][1], points[i][0], points[i][1], c, lw); },
+    mapPicture(x, y, w, h, caption = '', options = {}) {
+      const gates = (ctx.game.gates || []).filter(g => g && g.pos), routeEnabled = options.route !== false;
+      const planned = routeEnabled ? (gates.length ? gates : (ctx.sys.director?.course?.() || []).filter(Boolean).map(p => ({ pos: p.pos || p, radius: p.radius || 165 }))) : [];
+      const points = planned.map(g => g.pos), first = points[0] || ac.pos, lastPoint = points[points.length - 1] || ac.pos;
+      const courseHeading = points.length > 1 ? Math.atan2(lastPoint.z - first.z, lastPoint.x - first.x) : ac.heading, ch = Math.cos(courseHeading), sh = Math.sin(courseHeading);
+      let wx = points.length ? points.reduce((s, p) => s + p.x, 0) / points.length : ac.pos.x, wz = points.length ? points.reduce((s, p) => s + p.z, 0) / points.length : ac.pos.z;
+      const worldToCourse = (px, pz) => { const dx = px - wx, dz = pz - wz; return [dx * ch + dz * sh, dx * sh - dz * ch]; };
+      let minX = 0, maxX = 0, minY = 0, maxY = 0;
+      for (const p of points) { const q = worldToCourse(p.x, p.z); minX = Math.min(minX, q[0]); maxX = Math.max(maxX, q[0]); minY = Math.min(minY, q[1]); maxY = Math.max(maxY, q[1]); }
+      const ownCourse = worldToCourse(ac.pos.x, ac.pos.z), fitOwn = options.fitOwn === true;
+      if (fitOwn) { minX = Math.min(minX, ownCourse[0]); maxX = Math.max(maxX, ownCourse[0]); minY = Math.min(minY, ownCourse[1]); maxY = Math.max(maxY, ownCourse[1]); ctx.sys.track?.forEach?.((px, pz) => { const q = worldToCourse(px, pz); minX = Math.min(minX, q[0]); maxX = Math.max(maxX, q[0]); minY = Math.min(minY, q[1]); maxY = Math.max(maxY, q[1]); }); }
+      const mpp = fitOwn ? Math.max(20, (maxX - minX) / Math.max(100, w * .82), (maxY - minY) / Math.max(100, h * .76)) : Math.max(20, (maxX - minX) / Math.max(100, w * .80));
+      const midX = (minX + maxX) * .5, midY = fitOwn ? (minY + maxY) * .5 : 0, cx = x + w * .5, cy = y + h * (fitOwn ? .54 : .52);
+      const toPixel = q => [cx + (q[0] - midX) / mpp, cy - (q[1] - midY) / mpp];
+      setMap(map1, x, y, w, h, ...toPixel(ownCourse), mpp, courseHeading); map1.material.uniforms.uAlt.value = 1e5; // a picture to read, so no low-altitude warning colours
+      const routePixels = points.map(p => toPixel(worldToCourse(p.x, p.z))), ownPixel = toPixel(ownCourse), pathPixels = [];
+      ctx.sys.track?.forEach?.((px, pz, i, n) => { const q = toPixel(worldToCourse(px, pz)), l = pathPixels[pathPixels.length - 1]; if (!l || i === n - 1 || Math.abs(q[0] - l[0]) + Math.abs(q[1] - l[1]) > 3) pathPixels.push(q); });
+      const picture = { kind: 'map', x, y, w, h, cx, cy, mpp, mapHeading: courseHeading, routePixels, pathPixels, ownPixel, planned, routeEnabled };
+      menuPictures.push(picture); drawMapOverlay(picture);
+      const ax = x + w - 42, ay = y + h - 56; ink(WHITE); ln(ax, ay + 18, ax, ay - 14, WHITE, 2.5); V.tri(ax, ay - 20, ax - 6, ay - 8, ax + 6, ay - 8); T('N', ax, ay + 36, 16, WHITE, .5);
+      frameBox(x, y, w, h, RULE, 3); box(`map:${x}:${y}`, x, y, w, h, 'picture', 'map'); if (caption) T(caption, x + 18, y + 30, 18, CYAN);
+    },
+    coursePicture(points, x, y, w, h, own = false) {
+      const pts = Array.isArray(points) ? points : []; frameBox(x, y, w, h, RULE, 3); box(`course:${x}:${y}`, x, y, w, h, 'picture', 'course'); if (pts.length < 2) return;
+      const xs = pts.map(p => p[0]), zs = pts.map(p => p[1]), minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs), sx = w * .82 / Math.max(1, maxX - minX), sz = h * .82 / Math.max(1, maxZ - minZ), scale = Math.min(sx, sz), mx = (minX + maxX) * .5, mz = (minZ + maxZ) * .5, q = pts.map(p => [x + w * .5 + (p[0] - mx) * scale, y + h * .5 + (p[1] - mz) * scale]);
+      let last = null; for (const p of q) { if (last) ln(last[0], last[1], p[0], p[1], MAG, 4); last = p; }
+      { const a = q[0], b = q[1], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = (b[1] - a[1]) / l * 14, ny = (a[0] - b[0]) / l * 14; ln(a[0] - nx, a[1] - ny, a[0] + nx, a[1] + ny, WHITE, 5); } // start and finish line
+      if (own) { V.frame(X0 + x + w * .5 + (ac.pos.x - mx) * scale, H - Y0 - y - h * .5 - (ac.pos.z - mz) * scale, 1, Math.cos(ac.heading), Math.sin(ac.heading), -1); jet(0, 0, 1.6, CYAN, 3.5); org(X0, Y0); }
+    },
+    // camera: null = targeting camera, 'helmet' = what the visor shows straight ahead, 0..5 = one of the six cameras in the skin
+    cameraPicture(x, y, w, h, caption = '', camera = null) {
+      const p = { kind: 'camera', x, y, w, h, camera, caption }, u = eots.material.uniforms; place(eots, x, y, w, h); aimPicture(u, p); blobs(u, x, y, w, h, false, u.uTan.value);
+      menuPictures.push(p); drawCameraOverlay(p); box(`camera:${x}:${y}`, x, y, w, h, 'picture', 'camera');
+    },
+    airframe(x, y, w, h, selected = -1) {
+      const k = Math.min(w / 15.7, h / 5.4), ox = x + (w - 15.7 * k) / 2, oy = y + h * .56, P = q => [ox + q[0] * k, oy - q[1] * k];
+      const at = (line, s) => { for (let i = 1; i < line.length; i++) { const a = line[i - 1], b = line[i]; if (s <= b[0]) return a[1] + (b[1] - a[1]) * (s - a[0]) / Math.max(1e-6, b[0] - a[0]); } return line[line.length - 1][1]; };
+      const tri = (a, b, c) => V.tri(a[0], a[1], b[0], b[1], c[0], c[1]), poly = (pts, c, edge = null) => { const q = pts.map(P); ink(c); for (let i = 2; i < q.length; i++) tri(q[0], q[i - 1], q[i]); if (edge) for (let i = 0; i < q.length; i++) { const n = q[(i + 1) % q.length]; ln(q[i][0], q[i][1], n[0], n[1], edge, 2.5); } };
+      const st = [...new Set([...SIDE_TOP, ...SIDE_BOT].map(q => q[0]))].sort((a, b) => a - b), skin = [.045, .06, .068], dark = [.018, .026, .03];
+      if (selected >= 0 && selected < 4) { const c = SKIN_CAMERAS[selected], o = P(c), r = h * .42; ink(CYAN, .22); for (let i = 0; i < 12; i++) { const a = (c[2] - 47.5 + i * 95 / 12) * D, b = a + 95 / 12 * D; tri(o, [o[0] + Math.cos(a) * r, o[1] - Math.sin(a) * r], [o[0] + Math.cos(b) * r, o[1] - Math.sin(b) * r]); } }
+      poly([[11.75, .9], [13.53, 2.4], [14.82, 2.4], [13.9, .5]], dark, GREY);
+      ink(skin); for (let i = 1; i < st.length; i++) { const a = st[i - 1], b = st[i], p = P([a, at(SIDE_TOP, a)]), q = P([b, at(SIDE_TOP, b)]), r = P([b, at(SIDE_BOT, b)]), s = P([a, at(SIDE_BOT, a)]); V.tri(...p, ...q, ...r, .7); V.tri(...p, ...r, ...s, .7); }
+      for (const line of [SIDE_TOP, SIDE_BOT]) for (let i = 1; i < line.length; i++) { const a = P(line[i - 1]), b = P(line[i]); ln(a[0], a[1], b[0], b[1], WHITE, 3); }
+      { const a = P(SIDE_TOP[SIDE_TOP.length - 1]), b = P(SIDE_BOT[SIDE_BOT.length - 1]); ln(a[0], a[1], b[0], b[1], WHITE, 3); }
+      { const c = [[2.25, .6], [2.7, 1.34], [3.3, 1.55], [3.9, 1.52], [4.5, 1.36], [4.9, 1.24], [4.2, .86], [3, .6]]; poly(c, dark, GREY); }
+      poly([[4.22, .4], [4.74, .42], [4.8, -.5], [4.5, -.5]], [.02, .03, .03], GREY); poly([[7.1, .3], [12.4, .3], [11.4, .2], [8.2, .2]], dark, GREY); poly([[12.7, .34], [15.7, .3], [14.4, .22], [12.9, .24]], dark, GREY);
+      SKIN_CAMERAS.forEach((c, i) => { if (i === 5 && selected !== 5 || i === 4 && selected === 5) return; const o = P(c), on = i === selected, r = on ? 10 : 7; ink(BLACK); V.box(o[0] - r - 4, o[1] - r - 4, 2 * r + 8, 2 * r + 8, r + 4); ink(on ? CYAN : WHITE); if (i === 5) V.circle(o[0], o[1], r, 4); else V.box(o[0] - r, o[1] - r, 2 * r, 2 * r, r); if (on && i > 3) { ink(CYAN); V.circle(o[0], o[1], r + 12, 3); } });
+      box(`airframe:${x}:${y}`, x, y, w, h, 'shape');
+    },
+    pictureButton(id, titleText, description, x, y, w, h, kind, state = '') {
+      const small = ctx.cssSize.x < 600, band = small ? 84 : 104, bright = state === 'focus' || state === 'selected', c = state === 'focus' ? WHITE : bright ? CYAN : RULE;
+      if (kind === 'map') this.mapPicture(x, y, w, h - band); else if (kind === 'course') this.coursePicture(ctx.modes?.get?.(id)?.outline?.(), x, y, w, h - band); else if (kind === 'camera') this.cameraPicture(x, y, w, h - band); else { fill(x, y, w, h - band, PANEL); frameBox(x + 34, y + 46, w - 68, h - band - 76, DIM, 2); for (let i = 0; i < 5; i++) { const yy = y + 74 + i * 32; ln(x + 48, yy, x + w - 54 - i * 28, yy - 70, i === 2 ? CYAN : DIM, i === 2 ? 3 : 2); } }
+      fill(x, y + h - band, w, band, bright ? CYAN : [0.01, .025, .03]);
+      const titleSize = small ? 32 : 48, bodySize = small ? 25 : 28, body = String(description);
+      rich(titleText, x + 24, y + h - (small ? 48 : 54), titleSize, bright ? BLACK : WHITE, 700);
+      rich(body, x + 24, y + h - (small ? 15 : 17), bodySize, bright ? BLACK : WHITE, bright ? 700 : 400);
+      frameBox(x, y, w, h, c, state === 'focus' ? 5 : 2); box(`pictureButton:${id}`, x, y, w, h, 'background', id); target(id, x, y, w, h, titleText);
+    },
+    paging(id, s, x, y, w, page, pages) { T(`${page} / ${pages}`, x, y, 18, GREY); target(id, x, y - 28, w, 42, s); },
+    target,
+  };
+  const menuBackdrop = () => {
+    // The menu occupies the first three landscape portals. The fourth portal
+    // is rendered by portal(3) below, through the same path as flight.
+    const top = ctx.cssSize.x < 600 ? 128 : TOP;
+    fill(0, top, ctx.cssSize.x < 600 ? PW : 3 * PW, H - top, BG);
+    org(0, 0);
+  };
+  const layoutCheck = (extra = []) => {
+    const errors = [], all = layoutBoxes.concat(extra), hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    const contains = (a, b) => b.x >= a.x && b.y >= a.y && b.x + b.w <= a.x + a.w && b.y + b.h <= a.y + a.h;
+    const portrait = ctx.cssSize.x < 600, minY = portrait ? 128 : 0, maxY = H - 20, maxX = portrait ? PW : 3 * PW;
+    const enforceArea = menuPage !== 'home';
+    for (const b of all) { if (enforceArea && (b.x < 0 || b.y < minY || b.x + b.w > maxX || b.y + b.h > maxY)) errors.push(`outside:${b.id}`); if (b.kind === 'text' && b.textWidth > b.w + .5) errors.push(`text-width:${b.id}`); if (b.kind === 'text' && b.background && !all.some(q => q.id === b.background)) errors.push(`text-background:${b.id}`); if (b.kind === 'target' && !b.disabled && !b.drawn && !all.some(q => q.kind !== 'target' && hit(q, b))) errors.push(`target-undrawn:${b.id}`); }
+    const hasContainer = text => all.some(b => (b.kind === 'background' || b.kind === 'shape') && contains(b, text));
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) { const a = all[i], b = all[j]; if (a.id === b.id || !hit(a, b)) continue; if (a.kind === 'target' && b.kind === 'target') errors.push(`targets:${a.id}:${b.id}`); if (a.kind === 'text' && b.kind === 'text') errors.push(`texts:${a.id}:${b.id}`); { const t = a.kind === 'text' ? a : b, o = t === a ? b : a; if (t.kind === 'text' && (o.kind === 'mark' || o.kind === 'picture')) errors.push(`text-on-${o.kind}:${t.id}:${o.id}`); if (t.kind === 'text' && menuPage !== 'home' && o.kind === 'target' && !contains(o, t) && !(t.x + t.w * .5 >= o.x && t.x + t.w * .5 <= o.x + o.w && t.y + t.h * .5 >= o.y && t.y + t.h * .5 <= o.y + o.h)) errors.push(`text-target:${t.id}:${o.id}`); } if (a.kind === 'text' && (b.kind === 'background' || b.kind === 'shape') && !contains(b, a) && !hasContainer(a)) errors.push(`text:${a.id}:${b.id}`); if (b.kind === 'text' && (a.kind === 'background' || a.kind === 'shape') && !contains(a, b) && !hasContainer(b)) errors.push(`text:${b.id}:${a.id}`); }
+    return errors;
+  };
+  const tPortalMap = (x, y, w, h) => {
+    // Native tactical map renderer, scaled to the portal while retaining its
+    // route, range ring, ownship and moving contacts.
+    setMap(map1, x, y, w, h, x + w / 2, y + h * .54, 34 * NM / Math.max(100, w * .82));
+    mapSymbols(w, h, Math.max(8, w / 31), true); frameBox(x, y, w, h, RULE, 2);
+    T('TSD', x + 18, y + 30, 18, CYAN); T('20 NM', x + w - 18, y + 30, 17, GREY, 1);
+    const rx = x + w * .5, ry = y + h * .56; ink(WHITE, .55); V.circle(rx, ry, 20 * NM / (34 * NM / Math.max(100, w * .82)), 2); ink(MAG); ln(rx - w * .23, ry + h * .14, rx - w * .04, ry - h * .04, MAG, 4); ln(rx - w * .04, ry - h * .04, rx + w * .17, ry - h * .18, MAG, 4);
+  };
+  const tPortalCamera = (x, y, w, h) => {
+    const u = das.material.uniforms, hd = ac.heading; place(das, x, y, w, h); u.uEye.value.copy(ac.pos); u.uF.value.set(Math.sin(hd), 0, -Math.cos(hd)); u.uR.value.set(Math.cos(hd), 0, Math.sin(hd)); u.uU.value.set(0, 1, 0); u.uTan.value = .3; u.uFrame.value = ctx.frame % 991; u.uPol.value = hmd.polarity === 'black' ? 1 : 0; blobs(u, x, y, w, h, true, 1); frameBox(x, y, w, h, RULE, 2); T('DAS', x + 18, y + 30, 18, CYAN); T(missile ? 'LAUNCH' : 'MWS', x + w - 18, y + 30, 17, missile ? RED : GREEN, 1);
+    for (let i = 0; i < 5; i++) { const xx = x + 12 + i * (w - 24) / 4; ln(xx, y + h - 32, xx, y + h - 18, GREY, 2); T(DL[i], xx, y + h - 4, 14, GREY, .5); }
+  };
+  function renderScene(rt = pcd) { const prev = r3.getRenderTarget(), a = r3.autoClear; r3.autoClear = false; r3.setRenderTarget(rt); r3.render(V.scene, V.cam); r3.setRenderTarget(prev); r3.autoClear = a; }
+  function drawMenu() {
+    const portrait = ctx.cssSize.x < 600, menuW = portrait ? PW : 3 * PW;
+    const frozenTargets = menuDragging ? menuTargets.map(t => ({ ...t })) : null;
+    // Clear once, then draw the unchanged strip, the menu scissor, and the
+    // live flight portals in separate passes. This keeps menu pixels out of
+    // the fourth portal and prevents a live raster from being hidden by a
+    // full-display menu fill.
+    V.begin(); for (const m of rasters) m.visible = false; textMesh.visible = false; dimU.value = 1 - .5 * ctx.U.uNight.value; u.uHalf.value.set(W / 2, H / 2); u.uOrigin.value.set(W / 2, H / 2); pcd.scissor.set(0, 0, W, H); org(0, 0); fill(0, 0, W, H, BG); V.upload(); renderScene();
+    V.begin(); pcd.scissor.set(0, H - TOP, W, TOP); org(0, 0); strip(); V.upload(); renderScene();
+
+    menuTargets.length = 0; layoutBoxes.length = 0; menuPictures.length = 0; richText.length = 0; V.begin(); pcd.scissor.set(0, 0, menuW, H - TOP); org(0, 0); menuBackdrop(); org(0, 0);
+    const renderer = menuRenderers.get(menuPage) || menuRenderers.get('home'); if (renderer) renderer(toolkit, { page: menuPage, focus: menuFocus, hover: menuHover, state: ctx.game.state });
+    if (frozenTargets) { menuTargets.length = 0; menuTargets.push(...frozenTargets); }
+    if (location.search.includes('test')) for (const e of layoutCheck()) console.error(`UI layout ${e}`);
+    textCtx.clearRect(0, 0, W, H); textCtx.textBaseline = 'alphabetic'; for (const r of richText) { textCtx.font = `${r.weight} ${r.size}px ${FONT}`; textCtx.fillStyle = cssColor(r.c); textCtx.textAlign = r.align; textCtx.fillText(r.s, r.x, r.y); } textTexture.needsUpdate = true; textMesh.visible = true;
+    V.upload(); const rasterOrder = rasters.map(m => m.renderOrder); rasters.forEach(m => { if (m.visible) m.renderOrder = 15; }); renderScene(); rasters.forEach((m, i) => { m.renderOrder = rasterOrder[i]; });
+
+    textMesh.visible = false;
+    if (portrait) {
+      for (let i = 1; i < 4; i++) { V.begin(); pcd.scissor.set(i * PW, 0, PW, H - TOP); org(0, 0); portal(i); V.upload(); renderScene(); }
+    } else {
+      const saved = main[3], savedSubs = subs[3]; main[3] = ctx.game.mode === 'run' ? 'FUEL' : 'TSD'; subs[3] = ctx.game.mode === 'run' ? ['ENG', 'FCS'] : ['EFI', 'NAV']; /* the map knows the fjords only */ V.begin(); pcd.scissor.set(3 * PW, 0, PW, H - TOP); portal(3); V.upload(); renderScene(); main[3] = saved; subs[3] = savedSubs;
+    }
+    // Refresh each picture after the portal pass. The live portal renderer
+    // shares map1 and eots with the menu, so a small isolated scissor pass
+    // keeps the rasters crisp in their button windows.
+    textMesh.visible = false;
+    for (const p of menuPictures) {
+      V.begin(); for (const m of rasters) m.visible = false; org(0, 0); if (p.kind === 'map') { setMap(map1, p.x, p.y, p.w, p.h, p.ownPixel[0], p.ownPixel[1], p.mpp, p.mapHeading); map1.material.uniforms.uAlt.value = 1e5; map1.visible = true; } else { place(eots, p.x, p.y, p.w, p.h); aimPicture(eots.material.uniforms, p); eots.visible = true; }
+      pcd.scissor.set(p.x, H - p.y - p.h, p.w, p.h); V.upload(); renderScene();
+      V.begin(); for (const m of rasters) m.visible = false; org(0, 0);
+      if (p.kind === 'map') {
+        drawMapOverlay(p);
+        const ax = p.x + p.w - 42, ay = p.y + p.h - 56; ink(WHITE); ln(ax, ay + 18, ax, ay - 14, WHITE, 2.5); V.tri(ax, ay - 20, ax - 6, ay - 8, ax + 6, ay - 8); T('N', ax, ay + 36, 16, WHITE, .5); frameBox(p.x, p.y, p.w, p.h, RULE, 3);
+      } else {
+        drawCameraOverlay(p);
+      }
+      pcd.scissor.set(p.x, H - p.y - p.h, p.w, p.h); V.upload(); renderScene();
+    }
+    menuDirty = false;
+  }
+
   const u = V.u; function draw(slot) {
-    V.begin(); for (const m of rasters) m.visible = false; dimU.value = 1 - .5 * ctx.U.uNight.value; let rt = pcd;
+    if (takeover && slot === 0) { drawMenu(); return; }
+    V.begin(); for (const m of rasters) m.visible = false; textMesh.visible = false; dimU.value = 1 - .5 * ctx.U.uNight.value; let rt = pcd;
     if (slot === 5) { rt = sby; u.uHalf.value.set(256, 256); u.uOrigin.value.set(256, 256); rt.scissor.set(0, 0, 512, 512); standby(); }
     else { u.uHalf.value.set(W / 2, H / 2); u.uOrigin.value.set(W / 2, H / 2); if (slot === 0) { rt.scissor.set(0, H - TOP, W, TOP); strip(); } else { rt.scissor.set((slot - 1) * PW, 0, PW, H - TOP); portal(slot - 1); } }
     V.upload(); const prev = r3.getRenderTarget(), a = r3.autoClear; r3.autoClear = false; r3.setRenderTarget(rt); r3.render(V.scene, V.cam); r3.setRenderTarget(prev); r3.autoClear = a;
   }
-  let slot = 0, acc = 0, stale = true;
+  let slot = 0, acc = 0, liveAcc = 0, stale = true, lastState = '';
   return {
-    pcd: pcd.texture, standby: sby.texture, main, subs,
+    pcd: pcd.texture, pcdTarget: pcd, standby: sby.texture, main, subs,
+    pageToolkit: toolkit,
+    checkMenuLayout(extra) { return layoutCheck(extra); },
+    registerMenuPage(name, render) { if (name && typeof render === 'function') { menuRenderers.set(name, render); menuDirty = true; stale = true; } },
+    setMenuPage(name) { if (menuRenderers.has(name) || name === 'home') { menuPage = name; takeover = true; menuDirty = true; stale = true; } },
+    releaseMenu() { takeover = false; menuDirty = true; stale = true; },
+    menuTargets() { return menuTargets; },
+    menuPictures() { return menuPictures; },
+    setMenuFocus(id, hover = '') { if (menuFocus !== id || menuHover !== hover) { menuFocus = id; menuHover = hover; menuDirty = true; stale = true; } },
+    setMenuDragging(on) { menuDragging = !!on; if (!menuDragging) { menuDirty = true; stale = true; } },
     setPage(i, name) { if (PAGES[name]) { const j = main.indexOf(name); if (j >= 0) main[j] = main[i]; main[i] = name; stale = true; } }, // swaps, so no page is drawn twice
     async bake() { while (!mapReady) { bakeSlice(12); await new Promise(r => setTimeout(r, 0)); } },
     get bakeMs() { return bakeMs; },
     update(dt) {
       if (!mapReady) bakeSlice(stale ? 160 : .7);
-      sample(dt); if (ctx.view === 'chase') { stale = true; return; }
+      sample(dt);
+      const state = ctx.game.state;
+      if (state !== lastState) { lastState = state; if (state === 'menu') { menuPage = 'home'; takeover = true; } else if (state === 'paused') { menuPage = 'pause'; takeover = true; } else if (state === 'complete') { menuPage = 'debrief'; takeover = true; } else takeover = false; stale = true; menuDirty = true; }
+      if (ctx.view === 'chase') { stale = true; return; }
+      if (takeover) { liveAcc += dt; if (stale || menuDirty || liveAcc >= .1) { liveAcc = 0; stale = false; draw(0); } return; }
       if (stale) { stale = false; for (let i = 0; i < 6; i++) draw(i); return; }
       acc += dt; if (acc < 1 / 61) return; acc = Math.min(acc - 1 / 61, 1 / 61); draw(slot); slot = (slot + 1) % 6;
     },

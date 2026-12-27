@@ -14,7 +14,7 @@ export function create(ctx) {
   const ground = (x, z) => Math.max(0, S.terrain?.heightAt(x, z) ?? 0), v = new THREE.Vector3(), n = new THREE.Vector3(), prev = new THREE.Vector3();
   const nav = { id: 'nav', kind: 'waypoint', label: 'CARRIER', pos: new THREE.Vector3() }; ctx.waypoints.push(nav);
   g.jets = JETS; g.phase = '';
-  let phase = '', pt = 0, course = null, seen = new Set(), said = {}, queue = [], quiet = 0, looked = false, revealT = 0, drones = [], kills = 0, gatesHit = 0, best = 1e9, bestAlt = 0, threatId = null, launched = false, defeated = false, lossId = null, lossD = 1e9, shot = -1, shotT = 0, attractOn = false, slow = 0, resume = 'playing', buzz = false, spawnT = 0, deadT = 0, safeT = 0;
+  let phase = '', pt = 0, course = null, seen = new Set(), said = {}, queue = [], quiet = 0, looked = false, revealT = 0, drones = [], kills = 0, gatesHit = 0, ringPoints = 0, dronePoints = 0, missilePoints = 0, carrierBonus = 0, lastReason = '', best = 1e9, bestAlt = 0, threatId = null, launched = false, defeated = false, lossId = null, lossD = 1e9, shot = -1, attractOn = false, handoff = 0, look = { yaw: 0, pitch: 0 }, slow = 0, resume = 'playing', resumeView = 'cockpit', buzz = false, spawnT = 0, deadT = 0, safeT = 0;
   const missileWarn = [0, 1, 2].map(() => ({ type: 'missile', dir: new THREE.Vector3(), t: 9, id: null, own: true }));
   const objective = (title, detail, progress = 0, total = 0) => { const o = g.objective; if (o && o.title === title && o.detail === detail && o.progress === progress && o.total === total) return; g.objective = { title, detail, progress, total }; };
   const state = s => { if (g.state === s) return; g.state = s; ctx.emit('gameState', { state: s }); };
@@ -54,10 +54,11 @@ export function create(ctx) {
   function go(p) { phase = g.phase = p; pt = 0; }
 
   function start(mode = g.mode) {
-    attractOn = g.attract = false; S.camera.frame(0); clean(); g.mode = mode; g.score = 0; g.time = 0; g.jets = JETS; kills = gatesHit = 0; buzz = false; best = 1e9;
+    attractOn = g.attract = false; S.camera.frame(0); clean(); ctx.emit('restart', { mode }); ctx.hmd.das = 'off'; ctx.hmd.reveal = 0; g.mode = mode; g.score = 0; g.time = 0; g.jets = JETS; kills = gatesHit = ringPoints = dronePoints = missilePoints = carrierBonus = 0; buzz = false; best = 1e9;
     if (mode === 'mission') { g.gates = newGates(); const p = g.gates[0].pos; place({ pos: [0, 2000, 24000], hdg: hdgTo(0, 24000, p.x, p.z), speed: 240, throttle: .66 }); go('gates'); }
     else { place({ pos: [0, 2600, 24000], hdg: 0, speed: 240, throttle: .66 }); go('free'); nav.label = 'CARRIER'; objective('', ''); }
-    state('playing'); S.input.capture(); intro();
+    state('playing'); handoff = S.camera.leave(0, 0, 1.8); if (!handoff) ctx.hmd.das = 'auto';
+    S.input.capture(); intro();
   }
   function intro() {
     const p = dev(), c = p === 'mouse';
@@ -73,14 +74,15 @@ export function create(ctx) {
 
   // --- losing the jet
   function lose(why) {
-    if (g.state !== 'playing') return; const p = ac.pos; S.flight.kill(); S.effects?.explode?.(p.clone(), why === 'sea' ? 22 : 30); g.jets--; deadT = 0; ctx.input.ab = 0; ctx.hmd.warnings.length = 0;
+    if (g.state !== 'playing') return; const p = ac.pos; S.flight.kill(); S.effects?.explode?.(p.clone(), why === 'sea' ? 22 : 30); g.jets--; deadT = 0; lastReason = ''; ctx.input.ab = 0; ctx.hmd.warnings.length = 0;
     if (ctx.view === 'cockpit') { lossId = 'cockpit'; ctx.view = 'chase'; S.input.onView('chase'); S.camera.snap(); ctx.emit('viewcut'); } else lossId = 'chase';
     const what = why === 'sea' ? 'You hit the water.' : why === 'missile' ? 'The missile hit you.' : why === 'carrier' ? 'You hit the carrier.' : 'You hit the ground.';
-    if (g.mode === 'mission' && g.jets <= 0) { finish(false, what + ' No jets left.'); return; }
+    if (g.mode === 'mission' && g.jets <= 0) { lastReason = what + ' No jets left.'; g.message = { text: lastReason, t: ctx.time }; state('crashed'); return; } // the results follow once the fireball has been seen
     if (g.mode === 'mission') g.score = Math.max(0, g.score - 300);
     g.message = { text: g.mode === 'mission' ? `${what} You rejoin close by, 300 points down. ${g.jets === 1 ? 'Last jet.' : g.jets + ' jets left.'}` : `${what} You rejoin in the air above.`, t: ctx.time }; state('crashed');
   }
   function respawn() {
+    if (lastReason) return deadT > .8 ? finish(false, lastReason) : undefined;
     const x = ac.pos.x, z = ac.pos.z; let o; if (lossId === 'cockpit') { ctx.view = 'cockpit'; S.input.onView('cockpit'); } lossId = null; S.effects?.reset?.(); ctx.hmd.warnings.length = 0; ctx.paused = false;
     const i = g.gates.findIndex(q => q.next);
     if (phase === 'gates' && i >= 0) { // on the line to the next ring
@@ -91,8 +93,17 @@ export function create(ctx) {
   function finish(success, reason = '') {
     const par = 400, tb = success ? Math.round(clamp((par * 1.6 - g.time) / (par * .8), 0, 1) * 1500) : 0; g.score = Math.round(g.score + tb);
     const s = g.score, grade = !success ? 'F' : s >= 7800 ? 'S' : s >= 6300 ? 'A' : s >= 4800 ? 'B' : s >= 3000 ? 'C' : 'D';
-    g.result = { success, reason, score: s, time: g.time, kills, gates: gatesHit, timeBonus: tb, grade }; g.objective = null; if (!success) g.message = { text: reason, t: ctx.time };
+    const adjustment = s - ringPoints - dronePoints - missilePoints - carrierBonus - tb;
+    const scoreRows = [['Rings', `${gatesHit} of ${g.gates.length}`, ringPoints], ['Drones', `${kills} of ${DRONES}`, dronePoints], ['Missile', defeated ? 'Avoided' : launched ? 'Not avoided' : 'Not met', missilePoints], ['Time bonus', '', tb]];
+    if (carrierBonus) scoreRows.push(['Carrier', buzz ? 'Low pass' : 'Reached', carrierBonus]);
+    if (adjustment) scoreRows.push(['Jets lost', `${JETS - g.jets}`, adjustment]);
+    g.result = { success, reason, score: s, time: g.time, kills, gates: gatesHit, timeBonus: tb, grade, scoreRows }; g.objective = null; if (!success) g.message = { text: reason, t: ctx.time };
     if (success) { const c = carrier(); Object.assign(S.flight.ap, { mode: 'route', i: 0, speed: 220, clear: 300, bank: 32, pts: [[4000, -2500], [4500, 3500], [-3500, 4000], [-4500, -3000]].map(([x, z]) => new THREE.Vector3(c.x + x, 620, c.z + z)) }); ac.autopilot = true; }
+    else { // the page needs a cockpit to be shown in: a jet in the air above, flying level
+      const { x, z } = ac.pos; let h = 0; for (let a = 0; a < 25; a++) h = Math.max(h, ground(x + Math.sin(a) * a * 400, z + Math.cos(a) * a * 400));
+      S.effects?.reset?.(); place({ pos: [x, h + 1500, z], hdg: hdgTo(x, z, 0, 24000), speed: 240, throttle: .7 }); Object.assign(S.flight.ap, { mode: 'level', hdg: null, speed: 230 }); ac.autopilot = true; lastReason = '';
+    }
+    if (ctx.view !== 'cockpit') { ctx.view = 'cockpit'; S.input.onView('cockpit'); S.camera.snap(); ctx.emit('viewcut'); }
     state('complete'); S.input.release(); ctx.hmd.warnings.length = 0;
   }
 
@@ -102,7 +113,7 @@ export function create(ctx) {
     for (let j = i; j < Math.min(G.length, i + 2); j++) { // also accepts the ring after a skipped one
       const q = G[j]; n.set(0, 0, -1).applyQuaternion(q.quat); const s0 = v.copy(prev).sub(q.pos).dot(n), s1 = v.copy(ac.pos).sub(q.pos).dot(n);
       if (s0 < 0 && s1 >= 0) { const f = s0 / (s0 - s1), r = v.lerpVectors(prev, ac.pos, f).distanceTo(q.pos);
-        if (r < q.radius * 1.1) { for (let m = i; m < j; m++) { G[m].passed = G[m].missed = true; } q.passed = true; gatesHit++; const c = r < q.radius * .4; g.score += 250 + (c ? 100 : 0); ctx.emit('gate', { i: j, ok: true, centre: c }); break; }
+        if (r < q.radius * 1.1) { for (let m = i; m < j; m++) { G[m].passed = G[m].missed = true; } q.passed = true; gatesHit++; const c = r < q.radius * .4, points = 250 + (c ? 100 : 0); ringPoints += points; g.score += points; ctx.emit('gate', { i: j, ok: true, centre: c }); break; }
         if (j === i && r < 6000) { q.passed = q.missed = true; ctx.emit('gate', { i: j, ok: false }); hint('miss', 'Missed that ring. Carry on to the next one.'); break; } }
       else if (j === i && s1 > 700) { q.passed = q.missed = true; ctx.emit('gate', { i: j, ok: false }); }
     }
@@ -110,7 +121,7 @@ export function create(ctx) {
     if (i < G.length) { nav.pos.copy(G[i].pos); nav.label = 'RING ' + (i + 1); objective('Through the fjord', 'Fly through the rings', i, G.length); }
     else { go('drones'); spawnT = 0; }
   }
-  function countKills() { for (const t of drones) if (!seen.has(t.id) && !t.alive) { if (!t._gone) t._gone = ctx.time; if (ctx.time - t._gone > .4 && t.pos.distanceTo(ac.pos) < 25000) { seen.add(t.id); kills++; g.score += 500; } } }
+  function countKills() { for (const t of drones) if (!seen.has(t.id) && !t.alive) { if (!t._gone) t._gone = ctx.time; if (ctx.time - t._gone > .4 && t.pos.distanceTo(ac.pos) < 25000) { seen.add(t.id); kills++; dronePoints += 500; g.score += 500; } } }
   function nearestDrone() { let b = null, bd = 1e9; for (const t of ctx.tracks) if (t.kind === 'drone' && t.side === 'hostile' && t.alive) { const d = t.pos.distanceToSquared(ac.pos); if (d < bd) { bd = d; b = t; } } return b; }
   function dronePhase() {
     if (!drones.length) { if (pt < .4) return; if (!spawnT) { spawnT = 1; S.entities?.spawnDrones?.(DRONES); say('Drones ahead. Shoot them down.'); } for (const t of ctx.tracks) if (t.kind === 'drone' && t.alive && !drones.includes(t)) drones.push(t); if (!drones.length && pt > 3) go('threat'); return; }
@@ -130,13 +141,13 @@ export function create(ctx) {
     nav.pos.copy(carrier()).setY(260); nav.label = 'CARRIER';
     if (!launched) { objective('Head for the carrier', 'Turn toward the marker'); if (pt > 7 && ac.altAGL > 120) { launch(); pt = 7; } return; }
     if (threatId === null) { if (pt > 11) go('home'); return; }
-    if (ctx.frame % 6 === 0) objective('Missile launch', `Flares with ${k('flare')}, then turn hard`); if (defeated || pt > 60) { if (defeated) { g.score += 800; say('It lost you. Good flying.'); } go('home'); }
+    if (ctx.frame % 6 === 0) objective('Missile launch', `Flares with ${k('flare')}, then turn hard`); if (defeated || pt > 60) { if (defeated) { missilePoints += 800; g.score += 800; say('It lost you. Good flying.'); } go('home'); }
   }
   function home() {
     const c = carrier(), d = Math.hypot(c.x - ac.pos.x, c.z - ac.pos.z); nav.pos.copy(c).setY(260); nav.label = 'CARRIER';
     if (ctx.frame % 6 === 0) objective('Return to the carrier', d < 7000 ? 'Low pass over the deck for a bonus' : `${(d / 1852).toFixed(d < 18520 ? 1 : 0)} nm to go`);
     if (d < 9000) hint('buzz', 'Pass low beside the carrier for a bonus.');
-    if (d < best) { best = d; bestAlt = ac.pos.y; } if (best < 2600 && (d > best + 250 || d < 120)) { if (best < 700 && bestAlt < 260) { buzz = true; g.score += 500; } g.score += 500; finish(true); }
+    if (d < best) { best = d; bestAlt = ac.pos.y; } if (best < 2600 && (d > best + 250 || d < 120)) { if (best < 700 && bestAlt < 260) { buzz = true; carrierBonus += 500; g.score += 500; } carrierBonus += 500; g.score += 500; finish(true); }
   }
   function threats() { // keep one 'missile' warning per incoming missile, whoever launched it; also decides a hit when effects.js only reports the track
     const W = ctx.hmd.warnings; for (const w of missileWarn) w.seen = false;
@@ -157,17 +168,16 @@ export function create(ctx) {
     if (quiet <= 0 && queue.length) { let b = -1; for (let i = 0; i < queue.length; i++) if (queue[i].at <= g.time) { b = i; break; } if (b >= 0) { const q = queue.splice(b, 1)[0], t = q.text || lines[q.id]?.() || ''; if (t && !ctx.hmd.warnings.length) say(t); else if (t) queue.push({ ...q, at: g.time + 4 }); } }
   }
 
-  // --- menu background: autopilot over the coast, cutting between outside and the look down
-  const SHOTS = [['chase', 15, 28, 7, -.5, -1.2], ['cockpit', 13, 14, 2, 0, -66], ['chase', 13, -118, 4, .9, -.6], ['cockpit', 12, -60, -18, 1.6, -1.5]]; // view, seconds, yaw, pitch, drift deg/s (or target pitch below -60)
+  // --- menu background: autopilot over the coast, seen from the seat
   function attract() {
-    clean(); attractOn = g.attract = true; S.camera.frame(ctx.cssSize.x > 820 ? .3 : 0); g.mode = 'free'; state('menu'); phase = g.phase = ''; course ||= makeCourse(); S.input.release();
+    clean(); attractOn = g.attract = true; handoff = 0; ctx.hmd.das = 'off'; ctx.hmd.reveal = 0; S.camera.frame(ctx.cssSize.x > 820 ? .3 : 0); g.mode = 'free'; state('menu'); phase = g.phase = ''; course ||= makeCourse(); S.input.release();
     const c = course, up = (x, z, y) => { let h = 0; for (let a = 0; a < 12; a++) h = Math.max(h, ground(x + Math.sin(a * 2.4) * a * 130, z + Math.cos(a * 2.4) * a * 130)); return new THREE.Vector3(x, Math.max(y, h + 420), z); };
-    Object.assign(S.flight.ap, { mode: 'route', i: 1, speed: 215, clear: 380, bank: 30, pts: [up(500, 17000, 1100), up(c[1].pos.x, c[1].pos.z, 800), up(c[3].pos.x, c[3].pos.z, 700), up(c[5].pos.x, c[5].pos.z, 800), up(6500, -7500, 1000), up(13500, 2000, 1200), up(10500, 13500, 800)] });
-    place({ pos: [0, Math.max(1300, ground(0, 21000) + 600), 21000], hdg: 0, speed: 215, throttle: .55 }); ac.autopilot = true; shot = -1; shotT = 0;
+    Object.assign(S.flight.ap, { mode: 'route', i: 1, speed: 215, clear: 380, bank: 6, pts: [up(500, 17000, 1100), up(c[1].pos.x, c[1].pos.z, 800), up(c[3].pos.x, c[3].pos.z, 700), up(c[5].pos.x, c[5].pos.z, 800), up(6500, -7500, 1000), up(13500, 2000, 1200), up(10500, 13500, 800)] });
+    place({ pos: [0, Math.max(1300, ground(0, 21000) + 600), 21000], hdg: 0, speed: 215, throttle: .55 }); ac.autopilot = true; shot = -1;
   }
   function menu(dt) {
-    shotT -= dt; if (shot < 0 || shotT <= 0) { shot = (shot + 1) % SHOTS.length; const s = SHOTS[shot]; shotT = s[1]; ctx.view = s[0]; S.input.snap(s[2] * D, s[3] * D); S.camera.snap(); ctx.emit('viewcut'); return; }
-    const s = SHOTS[shot], t = s[1] - shotT; if (s[5] < -60) S.input.look(lerp(14, -8, t / s[1]) * D, t < 2.2 ? s[3] * D : s[5] * D, 1.1); else S.input.look((s[2] + s[4] * t) * D, (s[3] + s[5] * t * .4) * D, 3);
+    ctx.hmd.reveal = 0;
+    if (shot < 0) { shot = 0; ctx.view = 'cockpit'; S.input.snap(); S.camera.snap(); ctx.emit('viewcut'); } // the page is on the glass, so the pilot stays in the seat; camera.js frames it
   }
 
   // --- actions: UI buttons and key bindings call these and nothing else
@@ -175,7 +185,7 @@ export function create(ctx) {
   Object.assign(act, {
     start, menu: attract,
     restart() { if (g.state === 'menu') return; if (g.state === 'crashed') return respawn(); start(g.mode); },
-    pause(on = true) { if (on && g.state === 'playing') { ctx.paused = true; state('paused'); S.input.release(); S.input.clear(); } else if (!on && g.state === 'paused') { ctx.paused = false; state('playing'); S.input.capture(); } },
+    pause(on = true) { if (on && g.state === 'playing') { resumeView = ctx.view; look = handoff > 0 ? { yaw: 0, pitch: 0 } : { yaw: ctx.head.yaw, pitch: ctx.head.pitch }; if (ctx.view === 'chase') { ctx.view = 'cockpit'; S.input.onView?.('cockpit'); } ctx.paused = true; state('paused'); S.input.release(); S.input.clear(); } else if (!on && g.state === 'paused') { ctx.paused = false; state('playing'); if (resumeView === 'chase') { ctx.view = 'chase'; S.input.onView?.('chase'); } else S.camera.leave(look.yaw, look.pitch, .9); S.input.capture(); } },
     setView(vw) { if (vw !== 'cockpit' && vw !== 'chase' || ctx.view === vw || g.state === 'crashed') return; ctx.view = vw; S.input.onView(vw); if (vw === 'chase') S.camera.enter(); else S.camera.snap(); ctx.emit('viewcut'); },
     toggleView() { act.setView(ctx.view === 'chase' ? 'cockpit' : 'chase'); },
     fire() { if (g.state === 'crashed') return deadT > .8 ? respawn() : undefined; if (g.state !== 'playing') return; const r = wp.fire(); if (r === 'nolock') alert('nolock', hostiles() ? ctx.view === 'chase' ? 'No lock. Put the target in the middle of the picture.' : 'No lock. Look at the target until the circle closes.' : 'Nothing to shoot at.', 5); else if (r === 'far') alert('farshot', 'Too far. Get closer.', 5); else if (r === 'close') alert('close', 'Too close for a missile.', 5); else if (r === 'empty') alert('empty', 'No missiles. New ones in a few seconds.', 5); },
@@ -191,9 +201,9 @@ export function create(ctx) {
     callDrones() { if (g.state !== 'playing' || g.mode !== 'free') return; S.entities?.spawnDrones?.(3); say('Three drones ahead.'); }, callThreat() { if (g.state === 'playing' && g.mode === 'free') launch(); },
   });
   ctx.on('crash', e => lose(e.kind)); ctx.on('playerHit', () => { if (safeT <= 0) lose('missile'); });
-  ctx.on('splash', e => { if (!e || seen.has(e.id)) return; const t = drones.find(q => q.id === e.id) || ctx.tracks.find(q => q.id === e.id); if (!t || t.side !== 'hostile' || t.kind === 'missile') return; seen.add(e.id); kills++; g.score += 500; const l = hostiles(); if (g.state === 'playing') say(phase === 'drones' && l > 0 ? `Hit. ${l} left.` : 'Hit.'); });
+  ctx.on('splash', e => { if (!e || seen.has(e.id)) return; const t = drones.find(q => q.id === e.id) || ctx.tracks.find(q => q.id === e.id); if (!t || t.side !== 'hostile' || t.kind === 'missile') return; seen.add(e.id); kills++; dronePoints += 500; g.score += 500; const l = hostiles(); if (g.state === 'playing') say(phase === 'drones' && l > 0 ? `Hit. ${l} left.` : 'Hit.'); });
   ctx.on('missileLaunch', e => { if (g.state !== 'playing') return; const p = e?.pos ? v.copy(e.pos).sub(ac.pos).normalize() : null; const t = ctx.tracks.find(q => q.id === e?.id); if (t && t.side === 'friend') return; threatId = e?.id ?? -1; defeated = false; launched = true; say(`Missile${p ? ', ' + clockCode(p) : ''}. ${k('flare')} for flares, then turn hard.`); });
-  ctx.on('missileDefeated', () => { defeated = true; if (g.state === 'playing' && phase !== 'threat') { say('It lost you.'); if (g.mode === 'free') g.score += 800; } });
+  ctx.on('missileDefeated', () => { defeated = true; if (g.state === 'playing' && phase !== 'threat') { say('It lost you.'); if (g.mode === 'free') { missilePoints += 800; g.score += 800; } } });
   ctx.on('sonic', e => { if (e.up && g.state === 'playing') hint('mach', 'Mach 1.'); });
   ctx.on('gcas', e => { if (g.state !== 'playing') return; if (e.on) alert('gcas', 'Ground avoidance has the jet.', 8); else alert('gcasoff', 'You have the jet.', 8); });
   ctx.on('rearmed', () => { if (g.state === 'playing') say('Four new missiles.'); });
@@ -202,7 +212,10 @@ export function create(ctx) {
     attract, start, course: () => course ||= makeCourse(),
     update(dt) {
       if (g.state === 'menu') { if (attractOn) menu(dt); else wp.update(dt); return; }
-      if (g.state === 'playing') playing(dt); else if (g.state === 'crashed') { deadT += dt; }
+      if (g.state === 'playing') {
+        if (handoff > 0 && !S.camera.atGlass) { handoff = 0; if (ctx.hmd.das === 'off') ctx.hmd.das = 'auto'; } // the see-through skin wakes once the head is up
+        playing(dt);
+      } else if (g.state === 'crashed') { deadT += dt; if (lastReason && deadT > 3.5) finish(false, lastReason); }
       if (g.state === 'playing') wp.update(dt); prev.copy(ac.pos);
     },
   };

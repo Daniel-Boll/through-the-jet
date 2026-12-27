@@ -70,7 +70,7 @@ export function create(ctx) {
   const self = {
     heightAt, normalAt, groundAt: (x, z) => Math.max(0, heightAt(x, z)), debug(m) { u.uTDbg.value = m; }, stats: { nodes: 0 }, baker, u,
     async bake() {
-      const P = (f, t) => ctx.sys.ui?.progress?.(.2 + .4 * f, t || 'Shaping terrain'), t0 = performance.now(), T = {}, mark = n => { T[n] = Math.round(performance.now() - t0); };
+      const P = (f, t) => ctx.sys.ui?.progress?.(.2 + .4 * f, t || 'Shaping the terrain'), t0 = performance.now(), T = {}, mark = n => { T[n] = Math.round(performance.now() - t0); };
       detail.rt = bakeDetail(ctx); U.uTD.value = detail.rt.texture; await baker.sync(); mark('detail');
       waves = createWaves(ctx); u.uW0.value = waves.rt.textures[0]; u.uW1.value = waves.rt.textures[1]; u.uW2.value = waves.rt.textures[2]; u.uMss.value = waves.mss;
       await baker.shape(P); mark('shape');

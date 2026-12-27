@@ -5,16 +5,28 @@ import * as atmosphere from './world/atmosphere.js'; import * as terrain from '.
 import * as entities from './world/entities.js'; import * as effects from './world/effects.js'; import { buildF35 } from './world/aircraft.js';
 import * as displays from './cockpit/displays.js'; import * as cockpit from './cockpit/cockpit.js'; import * as symbology from './hmd/symbology.js'; import * as post from './post/post.js';
 import * as flight from './sim/flight.js'; import * as input from './sim/input.js'; import * as camera from './sim/camera.js'; import * as director from './sim/director.js'; import * as audio from './sim/audio.js'; import * as ui from './ui/ui.js';
+import { createModes } from './modes/host.js'; import { runMode } from './run/index.js';
 
 const params = new URLSearchParams(location.search), TEST = params.has('test');
 const canvas = document.getElementById('view');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: TEST });
+const bootError = document.getElementById('boot-error');
+function showBootError(error) {
+  window.__error = 'The cockpit display could not start.';
+  if (bootError) { bootError.hidden = false; bootError.querySelector('p').textContent = 'The cockpit display could not start. Turn on hardware acceleration or use a browser that supports WebGL2, then try again.'; bootError.querySelector('button')?.focus(); }
+}
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: TEST });
+} catch (error) {
+  showBootError(error);
+}
+if (!renderer) throw new Error('WebGL2 is unavailable.');
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.toneMapping = THREE.NoToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.info.autoReset = false;
 renderer.setClearColor(0, 0);
 const ctx = createCtx(renderer), S = ctx.sys; window.__ctx = ctx;
 let rtWorld, rtCockpit, rtHmd;
 function setQuality(name) { ctx.quality = name; ctx.q = QUALITY[name]; resize(); ctx.emit('quality', name); }
-ctx.setQuality = setQuality;
+ctx.setQuality = setQuality; ctx.resize = resize;
 function resize() {
   const w = innerWidth, h = innerHeight, pr = Math.min(devicePixelRatio || 1, 2);
   const base = Math.min(pr, Math.sqrt(3.7e6 / (w * h))) * ctx.q.scale * (ctx.dynScale || 1); // ~2560x1440 budget at scale 1
@@ -51,12 +63,12 @@ function pollTimers() { while (pend.length && ctx.gl.getQueryParameter(pend[0][1
 
 function update(dt) {
   ctx.dt = dt; ctx.time += dt; ctx.frame++; ctx.U.uTime.value = ctx.time;
-  S.input.update(dt); if (!ctx.paused) { S.director.update(dt); S.flight.update(dt); }
+  S.input.update(dt); if (!ctx.paused) { S.director.update(dt); S.flight.update(dt); } else S.camera.head(dt);
   updateCameras();
   S.atmosphere.update(dt); updateLights();
   const sdt = ctx.paused ? 0 : dt; S.entities.update(sdt); S.effects.update(sdt); S.clouds.update(dt); S.terrain.update(dt);
   const a = ctx.ac, surf = { throttle: a.throttle, afterburner: a.afterburner, gear: a.gear, elevatorL: -a.stick.y + a.stick.x * .5, elevatorR: -a.stick.y - a.stick.x * .5, rudder: a.pedals, flap: 0 };
-  ownWorld.visible = ctx.view === 'chase' && !a.crashed; ownWorld.position.copy(a.pos); ownWorld.quaternion.copy(a.quat); ownWorld.userData.set(surf); ownCockpit.userData.set(surf);
+  const own = ctx.ownWorld; own.visible = ctx.view === 'chase' && !a.crashed; own.position.copy(a.pos); own.quaternion.copy(a.quat); own.userData.set?.(surf); ownCockpit.userData.set(surf); // ctx.ownWorld: a game mode flies its own jet
   S.displays.update(dt); S.cockpit.update(dt); S.symbology.update(dt); S.post.update(dt); S.audio.update(dt); S.ui.update(dt);
 }
 function render() {
@@ -64,7 +76,7 @@ function render() {
   timed('world', () => { renderer.setRenderTarget(rtWorld); renderer.clear(); renderer.render(ctx.worldScene, ctx.worldCamera); renderer.setRenderTarget(null); });
   timed('clouds', () => S.clouds.render(rtWorld));
   if (ctx.view === 'cockpit') timed('cockpit', () => { renderer.setRenderTarget(rtCockpit); renderer.clear(); renderer.render(ctx.cockpitScene, ctx.cockpitCamera); renderer.setRenderTarget(null); });
-  timed('hmd', () => { renderer.setRenderTarget(rtHmd); renderer.clear(); if ((ctx.hmd.on || ctx.view === 'chase') && !ctx.game.attract && ctx.game.state !== 'complete' && !ctx.ac.crashed) S.symbology.render(rtHmd); renderer.setRenderTarget(null); });
+  timed('hmd', () => { renderer.setRenderTarget(rtHmd); renderer.clear(); if ((ctx.hmd.on || ctx.view === 'chase') && !ctx.game.attract && ctx.game.state !== 'menu' && ctx.game.state !== 'paused' && ctx.game.state !== 'complete') S.symbology.render(rtHmd); renderer.setRenderTarget(null); });
   timed('post', () => S.post.render({ world: rtWorld, clouds: S.clouds, cockpit: rtCockpit, hmd: rtHmd }));
   if (tq) pollTimers();
 }
@@ -72,19 +84,22 @@ let last = 0;
 function loop(t) { requestAnimationFrame(loop); const dt = Math.min(.05, (t - last) / 1000 || .016); last = t; update(dt); render(); }
 
 async function boot() {
-  S.ui = ui.create(ctx); S.ui.progress(.02, 'Starting');
-  const tick = () => new Promise(r => setTimeout(r, 0));
+  S.ui = ui.create(ctx); S.ui.progress(.02, 'Shaping the terrain'); await window.__veil?.shown();
+  const tick = () => new Promise(r => setTimeout(r, 0)), paint = () => new Promise(r => { requestAnimationFrame(() => setTimeout(r, 0)); setTimeout(r, 40); }); // paint: the step just named is on screen before the next long one
   if (params.get('q')) { ctx.quality = params.get('q'); ctx.q = QUALITY[ctx.quality]; }
-  S.atmosphere = atmosphere.create(ctx); S.clouds = clouds.create(ctx); S.terrain = terrain.create(ctx); await tick();
+  S.atmosphere = atmosphere.create(ctx); const skyAndSun = ctx.worldScene.children.slice(); S.clouds = clouds.create(ctx); S.terrain = terrain.create(ctx); await tick();
   S.entities = entities.create(ctx); S.effects = effects.create(ctx); S.displays = displays.create(ctx); S.cockpit = cockpit.create(ctx); await tick();
   ownWorld = buildF35(ctx, { scene: 'world' }); ownWorld.visible = false; ctx.worldScene.add(ownWorld); ownCockpit = buildF35(ctx, { scene: 'cockpit' }); ctx.cockpitScene.add(ownCockpit); ctx.ownWorld = ownWorld; ctx.ownCockpit = ownCockpit;
   S.symbology = symbology.create(ctx); S.post = post.create(ctx); S.flight = flight.create(ctx); S.input = input.create(ctx); S.camera = camera.create(ctx); S.director = director.create(ctx); S.audio = audio.create(ctx);
-  S.ui.progress(.2, 'Shaping terrain'); await tick(); await S.terrain.bake(); await S.displays.bake?.(); S.ui.progress(.6, 'Forming clouds'); await tick(); await S.clouds.bake();
+  ctx.modes = S.modes = createModes(ctx, { keep: skyAndSun }); ctx.modes.register(runMode);
+  S.ui.progress(.2, 'Shaping the terrain'); await paint(); await S.terrain.bake(); await S.displays.bake?.(); S.ui.progress(.6, 'Forming the clouds'); await paint(); await S.clouds.bake();
   resize(); addEventListener('resize', resize);
-  S.ui.progress(.8, 'Compiling shaders'); await tick(); updateCameras(); S.atmosphere.update(0);
+  S.ui.progress(.8, 'Preparing the picture'); await paint(); updateCameras(); S.atmosphere.update(0);
   renderer.setRenderTarget(rtWorld); await renderer.compileAsync(ctx.worldScene, ctx.worldCamera); renderer.setRenderTarget(rtCockpit); await renderer.compileAsync(ctx.cockpitScene, ctx.cockpitCamera); renderer.setRenderTarget(null);
-  update(.016); render(); S.ui.progress(1, 'Ready'); S.ui.ready();
-  if (TEST) window.__ready = true; else { S.director.attract(); requestAnimationFrame(loop); window.__ready = true; }
+  update(.016); render(); S.ui.progress(1); S.ui.ready();
+  if (!TEST) { S.director.attract(); requestAnimationFrame(loop); }
+  if (ctx.modes.has(params.get('mode'))) await ctx.modes.enter(params.get('mode'));
+  window.__ready = true;
 }
 // --- test API used by tools/shot.mjs (deterministic stepping)
 window.__sim = { ctx, THREE,
@@ -98,4 +113,4 @@ window.__sim = { ctx, THREE,
   gpu(n = 60) { const px = new Uint8Array(4), g = ctx.gl, sync = () => { g.bindFramebuffer(g.FRAMEBUFFER, null); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); renderer.resetState(); }; const r = [], c = []; for (let i = 0; i < 10; i++) { update(1 / 60); render(); } sync();
     for (let i = 0; i < n; i++) { const t = performance.now(); update(1 / 60); render(); c.push(performance.now() - t); sync(); r.push(performance.now() - t); } const q = (a, p) => +a.slice().sort((x, y) => x - y)[Math.floor(a.length * p)].toFixed(2); return { frameMs: q(r, .5), p95: q(r, .95), max: q(r, .999), cpuMs: q(c, .5), size: ctx.size.toArray(), calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; },
   async perf(n = 90) { for (const k in timers) delete timers[k]; const t0 = performance.now(); for (let i = 0; i < n; i++) { update(1 / 60); render(); await new Promise(r => setTimeout(r, 0)); } ctx.gl.finish(); const wall = (performance.now() - t0) / n; await new Promise(r => setTimeout(r, 200)); pollTimers(); const o = { wallMs: +wall.toFixed(2), size: ctx.size.toArray(), calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; for (const k in timers) { const a = timers[k].slice().sort((x, y) => x - y); o[k] = +a[a.length >> 1].toFixed(2); } return o; } };
-boot().catch(e => { console.error('BOOT', e.stack || e); window.__error = String(e.stack || e); });
+boot().catch(e => { console.error('BOOT', e.stack || e); showBootError(e); });
