@@ -1,0 +1,577 @@
+[
+ {
+  "key": "light",
+  "r": {
+   "files": [
+    "world/atmosphere.js",
+    "world/atmosphere-model.js",
+    "post/post.js",
+    "post/post-ir.js"
+   ],
+   "sharedChanges": [
+    {
+     "file": "main.js",
+     "change": "Line 24, both the rtWorld and rtCockpit makeRT calls. Old: `depthBuffer: true, samples: ctx.q.msaa`. New: `depthBuffer: true, resolveDepthBuffer: false, samples: ctx.q.msaa`. Nothing else in main.js differs from ../../src/main.js.",
+     "why": "Nothing samples the resolved depth (distance is already in oData). Skipping the depth resolve saved about 1.0-1.15 ms per frame at 2560x1440 high. post.js works without this change, only slower. Drop it if any module starts sampling a depth texture from these targets."
+    }
+   ],
+   "verified": [
+    "All image checks were made by opening captures. 'Integrated' means a temporary build of my files plus read-only copies of the sibling modules as they stood when I copied them. Its entities.js was still the stub.",
+    "Final work/light/src with stubs: forward, down and night poses build and boot in 325-348 ms with no console output reported by shot.mjs. I opened the down pose just before the last one-line edit, not after it.",
+    "Atmosphere, integrated: noon, golden hour, dusk, night with stars, and 11.5 km at day and near sunset. No seam seen at the horizon. Belt of Venus, Milky Way and the sun and moon discs were checked earlier on a test terrain and not re-shot at the end.",
+    "Cockpit light: raised the canopy fill and environment after seeing near-black side walls. A before/after at tod 16.5 shows readable shadow detail.",
+    "DAS auto, integrated: down, over the shoulder, wing, high altitude and night. IR world, ghost structure edges and symbols all read clearly. The closing transition was viewed as a 6-frame sequence and the opening one earlier.",
+    "DAS full, integrated: day and night, white-hot and black-hot. Fixed in this pass: sky clipping to black, visible-light leaks (now exactly zero in full mode), hot targets flattening to one value, and the halo brightening engines in black-hot. Re-shot with a wingman 45 m ahead in full burner.",
+    "field 'real' 40x30 patch, night camera, hmd.on=false, ctx.fade=0.5, chase view and 9.2 g grey-out/tunnel were each captured on the integrated build and opened.",
+    "Time-of-day scrub with stubs at 1600x900 (ctx.env.tod stepped every frame, GPU synced by readPixels): median 5.6 ms, max 13.5 ms. Integrated: median 15.5 ms, max 71.4 ms, against a max of 59.6 ms in the same run with tod untouched.",
+    "Six resize events and the scrub left renderer.info.memory unchanged with stubs. The integrated build gained 1 geometry and 1 texture during the scrub phase and none from resizing. I did not trace which module added them.",
+    "Quality low, medium and ultra, and a 5 s live run, were captured and opened on the integrated build before the last fill and IR tone tweaks. No console errors were reported."
+   ],
+   "knownIssues": [
+    "Safari and Firefox are untested. Only Chrome on this Mac's GPU was run.",
+    "Integrated frame time at 1600x900 high was 13-20 ms median across runs, with isolated frames up to 60 ms even without scrubbing. I did not profile which module causes this or whether other GPU users were responsible.",
+    "Fast head motion was viewed only as stills from a 9-frame yaw slew. The latency slip and smear are subtle there, and I have not judged them in motion.",
+    "The hot-source halo is small: it shows on an afterburner nozzle, but a cruising aircraft is just a bright silhouette. Missiles, flares and explosions were not checked in IR.",
+    "Red-out under negative g was not captured. The 9.2 g test forced ctx.ac.g instead of flying the manoeuvre.",
+    "In auto mode bright cockpit displays and coloured handles stay faintly visible through the dissolved jet (5% is kept on purpose). Set the .05 in post.js mMain lower to remove it.",
+    "White-hot text can still lose contrast where it crosses very bright terrain, despite the dark keyline and the night gain boost.",
+    "The world is flat, so horizon dip is faked by remapping. Faint vertical steps seen earlier in the haze at 11.5 km were not visible in the final downscaled captures, but I did not re-check at full resolution.",
+    "Moon glitter on the sea at night clips to white. It comes from the terrain module's water, not from my files.",
+    "Integrator: ATMO_GLSL already defines cloudShadow() and its uniforms, so a shader that includes it must not also include CLOUD_SHADOW_GLSL.",
+    "Recommendation, not applied: 4x MSAA on the two double-attachment half-float targets costs about 7 ms at 2560x1440 with stubs. MSAA 2x would be the largest single saving."
+   ],
+   "perf": "2560x1440, high, forward pose, stub siblings, ms per frame over 60-frame bursts closed by readPixels (--perf wallMs is floored near 4.7 ms, so I did not use it). Original scaffold: 9.8. Mine: 10.5 with DAS auto (closed) and 11.7 with DAS full, so +0.7 and +1.9 ms, including the saving from the main.js change. An earlier like-for-like comparison without that saving put my passes at about +1.65 ms closed and +2.75 ms open. Measured before the final edit, which only simplified two multiplications. Boot with stubs: about 220-235 ms before, 320-380 ms after.",
+   "bestShots": [
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/light/shots/i-nightsym.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/light/shots/hot-ab.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/light/shots/hot-bhot.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/light/shots/i-down.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/light/shots/i-real.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/light/shots/i-highset.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/light/shots/i-goldside.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/light/shots/hot-vis.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/light/shots/iclose-1.png"
+   ],
+   "bakeMs": 50
+  }
+ },
+ {
+  "key": "terrain",
+  "r": {
+   "files": [
+    "world/terrain.js",
+    "world/terrain_bake.js",
+    "world/terrain_detail.js",
+    "world/terrain_shade.js",
+    "world/terrain_trees.js",
+    "world/terrain_town.js"
+   ],
+   "sharedChanges": [],
+   "verified": [
+    "Final files, 2560x1440 high, exclusive GPU lock: true GPU frame time measured with back-to-back sim.step closed by readPixels. Numbers are in perf.",
+    "Final files, crack test: only the land mesh drawn over magenta from 7 views between 80 m and 9000 m above ground gave 0 background pixels. The control view with land hidden flagged all 1,440,000 pixels, so the test does detect holes.",
+    "Final files, geography: highest point sampled in the corridor is 846 m (limit 1200 m). Highest point sampled on the map is 2180 m.",
+    "Final files, CPU heightAt against the rendered surface: 7 sites at 60, 300 and 1500 m above ground. Worst difference 0.56 m at 300 m or lower and 1.41 m at 1500 m. An earlier run on slightly older geometry had a worst case of 4.7 m at 1500 m.",
+    "Final files, time of day at 1600x900: longest frame 9.0 ms on a jump, 9.1 ms while scrubbing, 9.4 ms in fast flight. One 270 ms frame in the steady section comes from the test recompiling a shader.",
+    "Final files, low/medium/high/ultra (--q) all boot in about 1.5 s with no console warnings or errors. I viewed all four pictures of the low pose and they look right. Instanced tree tiles go 0/20/66/119.",
+    "Final files, contract poses: forward, high, down and nightdown opened. low and sea were captured again without warnings, but I did not open those last two captures; I viewed the low pose in the quality comparison and an earlier sea capture.",
+    "Infrared: the day view through the floor shows sun-warmed rock, cooler forest, drainage, cold sea and visible swell. ctx.sys.terrain.debug(1) shows the heat view, and hmd das 'full' was also viewed.",
+    "Motion: 4 frames of the low pose with --seq showed steady ridges and snow edges. An earlier numeric test at 250 m/s (second temporal difference, before the last shading edits) found the far field quiet except for isolated sparkle. Night town changed in about 0.10% of pixels.",
+    "Ocean viewed at 30 m, 400 m, 2.6 km and 11.5 km, with sun and moon glitter. The carrier wake was seen in colour and infrared using a fake carrier track.",
+    "Integration: a throwaway copy with the light team's atmosphere and post compiled without warnings. I viewed evening, day, moonlit and sunset scenes, then deleted the copy.",
+    "Last fixes, each checked in new captures: distant night windows are now scattered lights instead of an even pale glow, near forest floor has texture, and water reflections fade in instead of switching on at a threshold.",
+    "A diff against the original source shows only terrain.js changed and the five terrain_*.js files added."
+   ],
+   "knownIssues": [
+    "Bug in the light team's src/post/post.js, not fixed by me: a straight line appears on dark water at sunset. The sun veil is cut off at sd>.2 while it is still visible. Fix: change .012*exp(-an*2.2) to .012*exp(-an*2.2)*smoothstep(.2,.5,sd). I tested this in a throwaway copy and the line disappeared. Their file still had the bug when I checked.",
+    "Performance: terrain adds about 2.5 to 4.4 ms at 2560x1440 high, which is most of the 4.5 ms budget for the whole world. The heaviest view is straight down. The gap to the stub build also includes what the stub terrain itself cost.",
+    "The --perf wallMs figure bottoms out at about 4.7 to 4.8 ms for both the stub and the full terrain, so it cannot be used to judge cost.",
+    "After a time-of-day jump the baked shadows and sky visibility arrive about 14 frames later in one visible step, not a fade. The --seq frames show this.",
+    "Night view through the floor (nightdown) is washed out to near white with the stub HMD overlay, probably because night exposure is applied to it. The HMD/post owner needs to composite it after exposure. The night infrared picture has not been judged in the real display.",
+    "Close trees are simple low-poly shapes, with faint diagonal strand marks on nearby conifers. They hold up around 200 m above ground, less so closer.",
+    "Some isolated sparkle remains on distant snowy ridges in fast flight: about 0.35% of the far band in the earlier numeric test, which was not repeated after the last shading edits.",
+    "The highest summit is 2180 m, slightly above the specified ~2100 m.",
+    "The carrier wake has only been tested with a fake track, not the real carrier.",
+    "Above about 11.5 km the world camera far plane (250 km) may clip the horizon. I suggest 450000 but did not change it.",
+    "The terrain fragment shader uses about 11 of the 16 guaranteed texture samplers, so little room is left for shared additions.",
+    "Only tested in Chrome on this Mac. Safari and Firefox are untested.",
+    "i5 shows the post.js line described above, and i1 to i5 were captured before the last tree, forest floor and night window changes."
+   ],
+   "perf": "2560x1440, high, true GPU ms/frame, stub build -> final terrain. forward 9.79 -> 13.08 (+3.3), low 9.91 -> 12.45 (+2.5), down 9.57 -> 13.95 (+4.4), forest by day 9.63 -> 13.19 (+3.6), town at night 9.70 -> 13.45 (+3.8), open sea 9.50 -> 12.82 (+3.3), high fjord view 9.95 -> 13.87 (+3.9). CPU submit 0.05-0.06 -> 0.11-0.13 ms/frame. The --perf wallMs is 4.71-4.74 before and 4.79-4.83 after, but it bottoms out near 4.7 ms and is not informative. Boot about 0.22 s -> 1.5-1.9 s.",
+   "bakeMs": 1397,
+   "bestShots": [
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/terrain/shots/i1.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/terrain/shots/i2.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/terrain/shots/i3.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/terrain/shots/g4.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/terrain/shots/h1.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/terrain/shots/d4.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/terrain/shots/b3.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/terrain/shots/fin-down.png"
+   ]
+  }
+ },
+ {
+  "key": "clouds",
+  "r": {
+   "files": [
+    "world/clouds.js",
+    "world/clouds-glsl.js",
+    "world/clouds-bake.js",
+    "world/clouds-shadow.js"
+   ],
+   "sharedChanges": [
+    {
+     "file": "src/world/atmosphere.js",
+     "change": "Three edits. (1) After the existing glsl.js import add: import { CLOUD_SHADOW_GLSL, ensureCloudShadowUniforms } from './clouds-shadow.js';  (2) In ATMO_GLSL replace the two lines '// 0..1 cloud shadow at world pos (clouds.js provides the map; stub = lit)' and 'float cloudShadow(vec3 wp){return 1.;}' with '${CLOUD_SHADOW_GLSL}'  (3) Add 'ensureCloudShadowUniforms(ctx);' as the first line of create(ctx).",
+     "why": "All cloudShadow() consumers then sample the real map, and the uniforms exist before atmosphere.create spreads ctx.U (clouds.create runs later). CLOUD_SHADOW_GLSL declares uCloudShadowTex, vec4 uCloudShadowRect=(minX,minZ,1/sizeX,1/sizeZ) and vec2 uCloudShadowTop=(base,top) height fade; the map stores transmittance for a sea-level point projected along uKeyDir. If the lighting agent's atmosphere.js is merged, this edit is not strictly needed: the copy I tested already uses the same Rect/Top convention. That copy samples with textureLod(...,0.); texture() would use the mipmaps I generate and shimmer less at distance."
+    }
+   ],
+   "verified": [
+    "Final build, stub atmosphere, 1600x900 unless noted: opened captures at tod 9 (2560x1440), 17.6, 18.1 and 18.8 from the forward pose and tod 12 chase. The --verbose runs printed no shader or console errors.",
+    "Final build with a read-only copy of the lighting agent's atmosphere and post (scratch root work/clouds/compat): opened tod 18.1 above the clouds, tod 18.1 at 1000 m facing the sun, tod 23.5, and tod 10 chase. Warm sunset undersides, moonlit clouds, cirrus and crisp jet edges all look right.",
+    "Found and fixed in this last pass: dark outlines on distant cloud edges at tod 18.1. The temporal resolve averaged tonemapped premultiplied colour against linear alpha; it is now linear. Re-shot, outlines gone.",
+    "Still camera (--freeze), final build: consecutive frames 60 and 61 differ by PSNR 60.9 dB.",
+    "Fast rotation, final build: 30 frames of 180 deg/s head yaw plus 90 deg/s roll compared with a converged frame. No ghost trails in the crop viewed; light grain on near cloud; PSNR 33.5 dB.",
+    "Just before the resolve fix: low, medium and ultra quality at 1600x900 render without errors (low is visibly soft and loses distant clouds); cover 1.0 gives a closed deck from above; tod 23.5 with the stub atmosphere; the real loop (--live, 3 s) ran without errors.",
+    "Just before the final cleanup: scrubbing tod and cover together, longest sim.step was 0.9 ms CPU; a cover change costs up to 8 ms CPU in one update while the skip field rebuilds over several frames.",
+    "Earlier builds only: views from 700 to 11500 m at tod 9 to 23.5, IR from above and below (cold structured clouds, transparent edges), cover 0/.2/.75, cloud shadows on terrain at low sun, and a fly-through sequence with smooth entry, whiteout and wisps."
+   ],
+   "knownIssues": [
+    "Over the 3.5 ms budget in some views at 2560x1440 high: the forward start pose is 3.61 ms, and cover 0.7 at 2000 m altitude measured 4.75 ms (measured before the final cleanup and resolve fix). Lowering cloudSteps or cloudScale is the simplest lever.",
+    "The shadow map re-renders whenever the key light direction changes, so it runs every frame while tod is scrubbed or advancing: about 0.84 ms extra at low sun. My high-sun figure (0.05 ms) looks implausibly small and should not be trusted.",
+    "A cover change disables empty-space skipping for several frames and has one CPU update of up to 8 ms, so expect a brief hitch.",
+    "Inside cloud there is mild grain in the first frames after entry, and the interior reads mid-grey rather than bright white, partly due to post auto-exposure.",
+    "The fly-through and IR views were not re-shot after the final linear-resolve change.",
+    "At cover 1.0 the deck looks fairly uniform and small-scaled, more like a carpet than large stratocumulus cells.",
+    "Nearby cloud looks soft at tod 9 and 17.6 because clouds render below full resolution; low quality is clearly blurry.",
+    "Not tested: runtime resize or quality switching, Safari and Firefox, GPUs other than this machine's, and a direct numeric comparison of densityAt with the GPU field (it omits detail erosion; the fly-through used it to find clouds successfully).",
+    "The compat test used a snapshot of the lighting agent's in-progress files. An earlier snapshot had a shader error in their post-ir.js ('gc' undeclared), which is not from the cloud code.",
+    "MISTAKE OUTSIDE MY COPY: I ran 'node tools/build.mjs --help' from the project root; the script ignores --help and did a real build, overwriting /Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/dist/index.html and dist/artifact.html at 23:13. No source was changed: the output was built from the root src as it stood (newest file 22:43). The previous dist files were not backed up and I did not try to restore them. If anything relied on the older dist, rebuild it from the intended source.",
+    "Scratch left behind in /Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/clouds: compat/ (contains copies of the lighting agent's files) and shots/. Neither is part of the deliverable; do not merge them."
+   ],
+   "perf": "wallMs, 2560x1440 high, --perf: stub forward 7.66 (first pose, probably warm-up), high 4.66, chase 4.70; after, forward 4.71. wallMs does not appear to reflect GPU cost here, so it does not show the clouds are free. GPU-bound cost of clouds.render alone (average of 80 back-to-back calls, final build, same size and quality): forward 3.61 ms, low 2.70, sea 2.37, chase 2.48, high 2.00. Measured shortly before the final cleanup and resolve fix: cover 0.7 at 2000 m 4.75, cover 0.95 forward 3.32, cover 0.95 low 2.58, a 1900 m position intended to be inside cloud 2.18. The shadow map is not included in these figures. bakeMs was 209 and 234 in two late runs (638 on the first build).",
+   "bestShots": [
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/clouds/shots/g1.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/clouds/shots/g2.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/clouds/shots/g3.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/clouds/shots/g4.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/clouds/shots/fl.png"
+   ],
+   "bakeMs": 234
+  }
+ },
+ {
+  "key": "cockpit",
+  "r": {
+   "files": [
+    "cockpit/cockpit.js",
+    "cockpit/parts_geo.js",
+    "cockpit/parts_tex.js",
+    "cockpit/parts_mat.js",
+    "cockpit/parts_panels.js",
+    "cockpit/parts_tub.js",
+    "cockpit/parts_controls.js",
+    "cockpit/parts_canopy.js",
+    "cockpit/pilot.js"
+   ],
+   "sharedChanges": [],
+   "verified": [
+    "Shared files: diff of src/core and src/main.js against work/cockpit/src shows no differences.",
+    "Poses forward, panel, down, downleft and overshoulder were captured with das off, plus tod 9, 12, 15, 17.6 and 23.5 on subsets of them. I opened most of the PNGs. Torn sleeves, neck spikes, floating collar straps and see-through gaps from earlier rounds are gone in the later shots.",
+    "Level head (yaw 0, pitch 0): the glareshield top sits about 590 of 900 px down, so it fills roughly the lower 34% of the view. This is at the upper end of the quarter/third target.",
+    "Head yaw +60 and -60 captured at tod 15: bow, sill, det cord and side panels hold together.",
+    "Night (tod 23.5) forward, panel and down: green backlit legends, dim flood light, and the PCD mirrored faintly in the canopy.",
+    "Animation checked as two static extremes, not a moving sequence. With stick (-1,-1), throttle 0, gear 1 and then stick (1,1), throttle 1, gear 0, the gloved hands stay on the grips and the sleeves follow. The gear handle was inverted; I fixed it, and later captures show it down at gear=1 and up at gear=0.",
+    "Fingers are now closed by a contact solve against the grip distance fields. Close-ups of both hands show them wrapping the stick and throttle.",
+    "Roll 80 at tod 15: the light and shadow on bow and panel change with attitude. This was a still, not a continuous roll.",
+    "Canopy scratches appear around the sun, checked looking toward it at tod 17.6 and in overshoulder at tod 9. I then reduced their strength from 15 to 9 and did not re-shoot toward the sun.",
+    "Quality low and medium panel shots opened and look correct. Ultra was captured but not opened.",
+    "A --live run and a chase view run completed. No console warnings or errors were printed by any capture of the final build.",
+    "Triangles from the module's own stats: static 219,950, moving 122,825, panels 1,024, canopy 4,160, about 347,960 in total. The whole frame makes 14 draw calls, against 5 with the cockpit group hidden."
+   ],
+   "knownIssues": [
+    "GPU cost is over the 2.0 ms budget when looking into the tub. At 2560x1440 high the cockpit costs about 1.2 ms forward, about 2.3 ms in panel and about 4.6 ms in down. Turning off single shader features (wear, triplanar, folds, visibility volume) saved only about 0.3-0.5 ms each, so there is no single hotspot. Removing the whole detail-map block saved about 2.3 ms and receiving shadows about 1.1 ms.",
+    "Look-dev was mostly judged with a temporary fake sky environment (work/cockpit/dbg/env.js, not shipped), because the atmosphere stub provides none. The final-*.png, q-*.png and live.png shots use the stub lighting without it. Exposure and reflections need a re-check once the real atmosphere is merged.",
+    "The displays are stubs, so display glow on nearby surfaces, PCD legibility under the glass and the canopy reflection of a real page are unverified.",
+    "DAS auto was run only against the stub post, where the cockpit is replaced by a flat green see-through world. The real reveal and the ghost edges drawn from oData are untested, and I did not inspect the oData buffer directly.",
+    "Overshoulder: the headbox still hides about a third of the frame at yaw -120. Suggest the sim owner adds a lateral head lean at large yaw.",
+    "From the design eye point the PCD housing covers the inner edge of the LDG GEAR and PULL UP panels, and the hood side arms cross the EMER JETT and ZEROIZE panels. The gear handle pivots below its printed UP/DN slot, so the slot is decorative.",
+    "The hood, bow and panel layout is a plausible interpretation of docs/cockpit-airframe.md, not a verified replica. Panel legends and kneeboard text are invented.",
+    "Minor visual flaws: white dust specks on the kneeboard card, slightly serrated silhouettes on the elbow and knees up close, hard polygon edges on the hose corrugations, and a faint centre crease on the suit collar.",
+    "I added a light-tight outer skin below the sill, at sill width plus 22 mm from z -1.28 to +0.46. It has not been checked for poke-through against the real airframe model, since the airframe is a stub box here.",
+    "Not tested: Safari, Firefox, continuous motion (shimmer, shadow crawl) and rudder pedal movement up close, where the legs mostly hide the pedals.",
+    "cockpit create() runs synchronously for about 0.45-0.7 s without yielding, so the boot progress UI cannot repaint during it. The contract asks bakes to yield; doing so would need an async create or a split call from main.js."
+   ],
+   "perf": "Standard --perf wallMs, 1600x900 high: forward 4.71 (stub) vs 4.76 (after); down 4.61 (stub) vs 4.71 (after). These numbers do not show the real cost: wallMs stays near 4.75 even at 2560x1440 and with the cockpit hidden, probably because of the setTimeout(0) between frames. So I also timed frames in a tight loop with a 1-pixel readback, alternating the cockpit group visible and hidden under the exclusive lock (hidden is not the same as the stub cockpit). Final build, 2560x1440 high: forward 11.35 vs 10.1 ms (about 1.2 ms), down 14.3 vs 9.7 ms (about 4.6 ms). Panel at 2560x1440, on a near-final build: 12.65 vs 10.35 ms (about 2.3 ms). At 1600x900 high, before the last shader tweaks: forward 5.38 vs 4.74 ms (about 0.65 ms), down 6.8 vs 4.3 ms (about 2.5 ms).",
+   "bestShots": [
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/cockpit/shots/final-panel.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/cockpit/shots/day-forward.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/cockpit/shots/b-down.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/cockpit/shots/gz.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/cockpit/shots/f.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/cockpit/shots/night-panel.png"
+   ],
+   "bakeMs": 443
+  }
+ },
+ {
+  "key": "avionics",
+  "r": {
+   "files": [
+    "hmd/vector.js",
+    "hmd/symbology.js",
+    "cockpit/displays.js"
+   ],
+   "sharedChanges": [
+    {
+     "file": "src/post/post.js",
+     "change": "In the final composite, old: `o=vec4(pow(sat3(x+texture(tH,vUv).rgb),vec3(1./2.2)),1.);` new: `vec4 hm=texture(tH,vUv);x*=1.-hm.a;o=vec4(pow(sat3(x+hm.rgb),vec3(1./2.2)),1.);`",
+     "why": "The HMD target carries a keyline in alpha (how much to darken the picture behind each stroke). Without it the green and red strokes wash out over snow, haze and bright sky. This edit is made in my copy."
+    },
+    {
+     "file": "src/post/post.js (the real post module, integration note, NOT made)",
+     "change": "Where hmd is composited, do `x *= 1. - h.a * fieldMask;` before adding `h.rgb * symbologyGain * hmd.brightness`, over the outside world as well as over DAS video. Use it instead of any keyline derived from tH.g.",
+     "why": "When I read work/light's post.js (in progress at the time) it derived a keyline from the green channel over video only. That gives no contrast over the real world and does nothing for the red chase symbols. symbology.js does not apply hmd.brightness, so post must."
+    },
+    {
+     "file": "src/main.js (optional, NOT made)",
+     "change": "After `await S.terrain.bake();` add `await S.displays.bake?.();`",
+     "why": "Builds the moving-map/IR height field during loading. Without it the first displays.update() takes up to 160 ms and the rest is spread at 0.7 ms per frame."
+    }
+   ],
+   "verified": [
+    "All checks ran on the real GPU through tools/shot.mjs, in my copy, against STUB terrain, cockpit, post, entities and sim. The captures printed no console warnings or errors, apart from one early syntax error in my own test helper, since fixed.",
+    "Lock state, 14 deg bank (d-crop.png): SHOOT, seeker ring, target box and data block no longer overlap each other or the altitude box. Before this fix a ring tick made 8 530 read as 18 530.",
+    "Pull-up (e-crop.png, 110 ft radar altitude, diving): break-X, chevrons and PULL UP are clear of the numbers. The ladder is cut behind the text.",
+    "Wingman box (wing.png): bracket sits on the projected track position. It is now offset 3.2 m aft, because the body origin is the pilot's eye. Three frames taken earlier over time showed no visible drift.",
+    "Phone chase view, 390x844 dpr 3 (ph.png, ph-crop.png): missile warning, BREAK cue, threat ring and stacked edge arrows are clear of speed and altitude.",
+    "DAS FULL/WHOT, DAS FULL/BHOT + NVC and DAS OFF annunciations, the GTL launch-point symbol, seek and lock states, 62 and 150 deg off-boresight sets, night with field=real, and readability over snow were all viewed.",
+    "BINGO was viewed once above the heading tape (an earlier d-crop.png), before the last layout edits.",
+    "Panel at fov 40 and fov 20: main text crisp, TSD map and synthetic IR agree with the stub terrain, compass and bank correct. setPage(0,'SMS') swapped the portals correctly. The standby display was viewed as a raw texture.",
+    "settings.motion=0 ran without errors in the panel pose. I did not compare jitter on against off."
+   ],
+   "knownIssues": [
+    "Not tested with the real terrain, cockpit, post, entities, weapons or sim modules. Check brightness balance, night dimming (it relies on the cockpit glass material) and the wingman box centre after integration. With the stub cockpit the panel looks blown out at night.",
+    "Not tested in Safari or Firefox.",
+    "symbology.render() showed isolated stalls in an unpaced stress loop at 2560x1440 (1200 renders, gl.finish every 60): 1 to 4 calls over 20 ms per run in the two runs that logged them, worst 448 ms across three runs. Typical calls were 0.1 ms or less at p95. Cause not established; it may be the per-frame instance-buffer upload against a full GPU queue. The perf harness only reports an average, so look for hitches in the live loop.",
+    "No-allocation is by code design only. The heap reading was 0 MB, but the browser rounds that counter, so it proves little.",
+    "World-stabilised symbols can still cross the numeric blocks. They are dimmed or cut there, so a target directly behind the altitude or speed box is partly hidden. In the d-crop pose the waypoint's range digits show faintly behind the alpha row.",
+    "In the chase view the waypoint range can touch the top of the altitude spine (p-chase.png).",
+    "Off boresight, the stores block can overlap the top of the panel at some head angles (gtl.png).",
+    "The stub glareshield hides most of the status strip from the default eye point. I judged the strip from the raw texture; its visibility depends on the real cockpit geometry.",
+    "Display portals cannot be touched or selected in the cockpit; only setPage() changes them, and only among FUEL, TSD, TFLIR and SMS. Other names are silently ignored.",
+    "Gun count reads ctx.weapons.gun and falls back to 181, because the shared context has no such field."
+   ],
+   "perf": "2560x1440, quality high, wallMs from --perf. Stub before: forward 6.83, panel 4.73, night 4.71. After: forward 7.12 (6.81 in an earlier run), panel 4.79, chase 4.69 (no chase or night comparison was made). The difference is within what I saw between runs. The perf run predates the last two small edits (break-X arm length, chase keyline strength). CPU timed separately: displays.update mean 0.017-0.024 ms (max 1.6); symbology.update 0.001 ms; symbology.render p95 at or below 0.1 ms with 405 instances, but mean 0.31-0.41 ms because of the isolated stalls listed in knownIssues. The per-pass GPU timers returned values far above the frame time, so I did not use them.",
+   "bakeMs": 36,
+   "bestShots": [
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/avionics/shots/p-forward.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/avionics/shots/d-crop.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/avionics/shots/pg.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/avionics/shots/zoom.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/avionics/shots/e-crop.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/avionics/shots/ph.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/avionics/shots/p-chase.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/avionics/shots/gtl.png"
+   ]
+  }
+ },
+ {
+  "key": "aircraft",
+  "r": {
+   "files": [
+    "world/aircraft.js",
+    "world/f35_shape.js",
+    "world/f35_mesh.js",
+    "world/f35_skin.js",
+    "world/f35_ao.js",
+    "world/f35_parts.js",
+    "world/f35_fx.js",
+    "world/f35_decals.js",
+    "world/f35_drone.js"
+   ],
+   "sharedChanges": [],
+   "verified": [
+    "Final tree: a diff against the scaffold src shows only aircraft.js changed plus the 8 new f35_*.js files. During testing I exposed buildDrone on window.__sim in my main.js. I restored the original main.js afterwards and re-ran the chase, overshoulder and night poses with --verbose: they booted in 386 ms and printed no console output.",
+    "Silhouette: overlaid orthographic side, top and front renders on a public-domain three-view. It is a close match apart from the fin tip and stabilator tip, which I kept smaller on purpose to follow published dimensions.",
+    "Triangles: hero 75,582, mid 17,338, far 5,536 (limit 180k for the hero). Mid and far were viewed next to the hero at 85 m with a narrow fov. That showed the mid level had no decals or EOTS, so I added both. Drone LOD viewed on both sides of its 160 m switch with no visible change.",
+    "Cockpit variant: checked every vertex, plus four sample points per triangle, against the pilot box (x +-0.6, z -1.8..0.9, y > -1.2). There are 0 violations on the final tree. Viewed at many head angles with and without the stub cockpit. The first capture showed see-through hull behind the pilot, now closed with a dark inner shell and an aft bulkhead.",
+    "Control surface directions, measured numerically: pull moves both stabilator trailing edges up; right roll moves the right side up and the left side down; right rudder moves both trailing edges right; flaps go down; the leading-edge flap droops.",
+    "Gear viewed at 0.15, 0.35, 0.6 and 1.0: doors open first, then the legs extend.",
+    "Heat channel viewed by day at 0.9 throttle and by night in afterburner: nozzle and plume are hot, the engine area and leading edges are warmer, and the skin separates from sky and sea. The drone nozzle and plume are also hot.",
+    "Afterburner viewed by day, dusk and night in the real chase view, with shock diamonds visible.",
+    "Closed a real see-through gap between the hull and tail boom beside the nozzle, then re-captured it closed from two angles.",
+    "Drone: fixed the back plate that poked through the scoop and the ragged paint edge at the tail. A stray green dot in my drone captures was the hidden F-35's nav light in my test setup; it disappears when that jet is fully hidden.",
+    "Timing, one run: afterburner on and drone creation each took about 5 ms per frame or call. userData.set costs about 0.65 microseconds of CPU per call."
+   ],
+   "knownIssues": [
+    "The attractive shots (beauty, dusk_ab, drone, gear_sequence, own_ship_views) use a test sky environment map that I injected, because the stub atmosphere has none. Without one the jet looks very dark: see final-chase, chase_stub and chase_ab_day. It needs the real atmosphere module to set scene.environment on worldScene and cockpitScene. It has not been tested with that module.",
+    "Integration: aircraft.js takes over ctx.worldSun shadows. It sets a 2048 map covering +-10 m with autoUpdate off, and moves worldSun and its target to the player's jet each frame while the jet is visible. This will conflict if the light or terrain work also uses worldSun shadows. When the jet is hidden, the last shadow map stays in place.",
+    "Lowering the gear took one 70 ms frame in one run and 4.7 ms in another. That is under the 100 ms limit, but I did not find the cause.",
+    "The first buildF35 call, made by the wingman in entities.create, runs the skin and AO bake synchronously for about 105-120 ms and does not yield.",
+    "From the pilot's seat the rear bulkhead is a plain near-black shape. It has a pointed top at some head angles and hides most of the tail. It relies on the real cockpit module's seat and canopy frame to cover it.",
+    "The shroud and nozzle petals are single surfaces, so thin bright gaps show between petals in very close views. The shroud teeth are also simple flat triangles.",
+    "Mid and far LODs are rigid: control surfaces do not move and the gear is not shown beyond 85 m. LOD changes were compared as stills only, not watched in motion for popping.",
+    "The afterburner does not light the tails or stabilators at night.",
+    "Not tested in Safari or Firefox, on medium or low quality, or with the other finished modules. buildDrone has only been run through my temporary test hook, because the entities stub does not call it.",
+    "gear_sequence, heat_day, heat_night_ab, dusk_ab and own_ship_views were captured before the tail-boom gap fix, so the small sliver beside the nozzle may still show in them.",
+    "shots/final-overshoulder.png is really a chase view: the pose list kept the view setting from the chase pose before it. Use own_ship_views.png for the pilot view."
+   ],
+   "perf": "wallMs from --perf at 2560x1440, quality high, two runs each. Chase view: stub 4.75 and 4.68, mine 5.90 and 5.75, so about +1.1 ms. Chase in full afterburner: 5.86 and 5.74, no measurable extra. Cockpit view: stub 7.12 and 7.47, mine 6.53 and 5.85; I read this as noise or the stub's double-sided box filling the screen, not as a real speed-up. All other systems were stubs. Draw calls in chase went from 5 to 34.",
+   "bakeMs": 135,
+   "bestShots": [
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/aircraft/shots/beauty.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/aircraft/shots/dusk_ab.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/aircraft/shots/chase_ab_day.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/aircraft/shots/chase_ab_night.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/aircraft/shots/gear_sequence.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/aircraft/shots/drone.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/aircraft/shots/heat_day.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/aircraft/shots/heat_night_ab.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/aircraft/shots/own_ship_views.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/aircraft/shots/final-chase.png"
+   ]
+  }
+ },
+ {
+  "key": "effects",
+  "r": {
+   "files": [
+    "world/effects.js",
+    "world/fx_core.js",
+    "world/fx_blast.js",
+    "world/fx_missiles.js",
+    "world/fx_vapour.js",
+    "world/entities.js",
+    "world/ent_build.js",
+    "world/ent_ships.js",
+    "world/ent_misc.js"
+   ],
+   "sharedChanges": [],
+   "verified": [
+    "Method: captures were made in my copy with stub systems. Many later ones used a temporary snapshot (work/effects/integ, now deleted) combining my files with the then-current aircraft, atmosphere and post modules from work/aircraft and work/light. No console warnings or errors were printed in any run. diff against ROOT/src shows only my owned files differ.",
+    "Surface missile, looks: viewed by day, night and IR from about 0.5 km to the side. Thick lit column, dust skirt, motor light on the smoke. Fixed a hard-edged night glow ball and a gap between plume and trail.",
+    "Surface missile, outcomes: scripted in-page test, 24 launches per tactic at 4/7/10 km start range, player at 250 m/s. No reaction 24/24 hit; 6 g or 8 g turn without flares 24/24 hit; one flare salvo 12/24 defeated; three salvos 20/24; 6 g turn or beam plus 1-2 salvos 24/24 defeated; turn and flares only at 8 s 12/24. Seeker tuning is unchanged since that run.",
+    "Surface missile, time of flight with no reaction (table of 3-12 km, 3 heights, 5 aspects, run before a small seeker change that does not affect flight): mostly 8.4-12 s, extremes 6.4 s (3 km, low, head-on) and 14.8 s (12 km, tail-on).",
+    "AIM-9X: fired from chase and cockpit at a jinking drone; aim9Fire, explosion and splash events seen, kill after about 5 s in both full runs. The trail and distant burst were viewed.",
+    "Explosions: day, night and IR sequences viewed: flash, fire turning to smoke, sparks, debris trails. Fixed a glowing shock bubble at night and a disc edge on the glow.",
+    "Flares: viewed looking aft by day and night and from chase. Halo size and trail head were fixed after criticism.",
+    "Vapour: wing sheets and tip vortices viewed from chase, over the shoulder and on the wingman in a 7.5 g turn. Fixed vapour showing through the tailplanes and under the wing; the final capture is clean. The transonic cone was viewed from chase only, with Mach forced to 0.99.",
+    "Wingman: level and hard-turn views plus an 8-frame sequence; holds about 55 m with matching bank.",
+    "Carrier: day, night and IR views with the real atmosphere snapshot, hull number 85 reads correctly, wake and parked jets visible. One fishing boat, launch site and gate rings (next gate highlighted) also viewed.",
+    "Robustness: 90 s simulated with drones, missiles, flares and explosions all firing: no NaN, CPU for entities+effects 0.98 ms average, 1.2 ms p99, 1.8 ms max, peak 4233 of 5200 instances. Pause freezes missiles and clock; reset returns to 3 tracks, 0 instances, 0 missiles. Odd dt values up to 0.25 s and an unknown target id gave no NaN. An earlier build of the same suite also passed at low quality.",
+    "Time-of-day jumps 19, 2, 7, 14 h while flying near the carrier rendered correctly with the stub atmosphere; hitch time was not measured."
+   ],
+   "knownIssues": [
+    "Not tested with the real terrain, clouds, cockpit, sim, HMD or UI modules, nor with all real modules together. I only read how sim and avionics call my API: the method names and events match.",
+    "entities.create() took 269 ms and effects.create() 82 ms in one run. Both are synchronous and do not yield, so loading has a stall of about 350 ms (deck canvas, ship meshes, 3D noise).",
+    "A break turn without flares never defeated the missile in my test, even at 8 g. This is the current tuning; loosen the fuse or lateral limit in fx_missiles.js if you want skill-only escapes.",
+    "Very short or very long launches fall outside the 8-12 s warning window (6.4 s to 14.8 s).",
+    "Sea spray is the weakest effect: from behind it reads as three separate mist bands with a few isolated puffs, and in the chase view it was barely visible. That chase view was not re-captured after the last density change.",
+    "Contrails had a single capture, looking aft. It showed an unexplained bright round blob near the trail start, possibly the trail seen end-on. I did not investigate it.",
+    "The passed-gate fade, the high-altitude streaks in motion and the fallback drone model were not checked visually. The drone I viewed was the aircraft owner's buildDrone.",
+    "Launch-site vehicles are simple box shapes and look plain up close.",
+    "Low quality ran without errors but I did not look at the image. Medium and ultra were never run. Only Chrome on Metal was used, not Safari or Firefox.",
+    "Per-frame allocation was avoided by design but not measured with a heap profile. Events clone vectors when they fire.",
+    "Wing vapour is hidden behind the jet by analytic shapes matched to the current F-35 outline and eye offset. If the aircraft owner changes the planform, update the constants in fx_vapour.js. It also adds one mesh to cockpitScene.",
+    "I do not write ctx.hmd.warnings. Threat tracks carry tti, targetId, launchPos and confusion for whoever builds the warning.",
+    "effects.flares() releases 4 flares per call and leaves the count to weapons.js. explode(pos,size) takes a fireball radius in metres."
+   ],
+   "perf": "2560x1440, high, chase view, stub systems, exclusive lock. Stub baseline: wallMs 4.69 (5 calls, 720018 tris). After, idle: 5.01 (30 calls, 763809 tris). After, near the carrier: 4.77 (27 calls). After, with explosions, flares, AIM-9X and surface missiles all active: 5.93, 5.26 and 5.43 in three runs (40 calls). So roughly +0.3 ms idle and +0.6 to +1.2 ms heavy; the idle and carrier figures were taken before the last small shader edits. Single runs, so expect some noise.",
+   "bestShots": [
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/effects/shots/q1.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/effects/shots/v1.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/effects/shots/v2.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/effects/shots/a1.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/effects/shots/h1.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/effects/shots/n1.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/effects/shots/i1.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/effects/shots/m-s3.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/effects/shots/m-en.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/effects/shots/f1.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/effects/shots/g1.png"
+   ],
+   "bakeMs": 351
+  }
+ },
+ {
+  "key": "sim",
+  "r": {
+   "files": [
+    "sim/flight.js",
+    "sim/input.js",
+    "sim/camera.js",
+    "sim/director.js",
+    "sim/weapons.js"
+   ],
+   "sharedChanges": [
+    {
+     "file": "main.js",
+     "change": "OLD: `S.entities.update(dt); S.effects.update(dt);` NEW: `const sdt = ctx.paused ? 0 : dt; S.entities.update(sdt); S.effects.update(sdt);` (rest of the line unchanged)",
+     "why": "Missiles, drones and ships must freeze while the game is paused. Without this a missile can kill the player from the pause menu."
+    },
+    {
+     "file": "main.js",
+     "change": "OLD: `ownWorld.visible = ctx.view === 'chase';` NEW: `ownWorld.visible = ctx.view === 'chase' && !a.crashed;`",
+     "why": "The intact jet must disappear when it explodes."
+    },
+    {
+     "file": "main.js",
+     "change": "OLD: `if (ctx.hmd.on || ctx.view === 'chase') S.symbology.render(rtHmd);` NEW: `if ((ctx.hmd.on || ctx.view === 'chase') && !ctx.game.attract && !ctx.ac.crashed) S.symbology.render(rtHmd);`",
+     "why": "No flight symbology behind the title screen (director sets ctx.game.attract) or over the crash shot."
+    },
+    {
+     "file": "ui/ui.js",
+     "change": "NOT MADE, request to the UI owner: line ~134 binds KeyH to openSheet('controls') and calls stopImmediatePropagation. Move help to F1 or '?' (and change the 'Help H' chip) so KeyH reaches input.js as toggleHmd.",
+     "why": "The brief says H = helmet on/off. Until this changes only my alias J toggles the helmet; ctx.controls lists both H and J."
+    },
+    {
+     "file": "ui/ui.js",
+     "change": "NOT MADE, request: in result(), when ctx.game.result.success === false, set the heading and aria-label to 'Mission failed' and show ctx.game.result.reason.",
+     "why": "The dialog always says 'Mission complete', also after the third jet is lost."
+    },
+    {
+     "file": "ui/ui.js",
+     "change": "NOT MADE, request: clear visible toasts when ctx.game.message becomes null or game.state changes to menu, crashed or complete.",
+     "why": "Old hints stay visible over the menu and the 'Aircraft lost' dialog."
+    },
+    {
+     "file": "ui/ui.js",
+     "change": "NOT MADE, optional: settings toggle 'Ground avoidance' bound to ctx.settings.autoGcas (default on; false turns off the automatic pull-up and the low-speed auto-throttle).",
+     "why": "The flight model supports it, but no control exposes it."
+    },
+    {
+     "file": "world/entities.js",
+     "change": "NOT MADE, request: while ctx.ac.crashed, let the wingman fly on along his last velocity instead of holding formation on the stopped jet.",
+     "why": "In the crash shot the wingman hangs motionless beside the explosion."
+    },
+    {
+     "file": "world/clouds.js and post/post.js",
+     "change": "NOT MADE, optional: ctx.on('viewcut', ...) to drop temporal history. director.js emits it on view switch, respawn and menu cuts.",
+     "why": "Avoids ghosting for a few frames after a camera cut."
+    }
+   ],
+   "verified": [
+    "Flight, headless on the real module: hands-off 60 s = 0.2 m altitude drift, 0 deg roll, 0.03 max G change. Peak roll rate 145 deg/s at 130 m/s and 200 deg/s at 240 and 320 m/s; 90 deg in 0.67 s. Bank held at 68 deg with 0 to 0.3 m altitude change.",
+    "Flight turns: instantaneous 43.2 deg/s at 190 m/s sea level (8.85 g, AoA 30), 31.8 deg/s at 240 m/s and 2600 m (8.94 g), 7 g reached in 0.9 s. Sustained M0.8: 8.47 g / 17.4 deg/s near sea level, and 4.16 g by the test controller at 15,000 ft (design target 4.6).",
+    "Flight energy: M0.8 to M1.2 at 30,000 ft in 47.6 s, 150 to 300 m/s at sea level in 16.8 s, idle to full afterburner in 2.35 s, airbrake 280 to 160 m/s in 14.6 s. Stall: AoA peaks at 50.1 deg, recovers hands-off in 11.2 s, loses 1287 m, ends level. End positions at 30/60/144 Hz agree within about 20 m.",
+    "Ground avoidance, 10 headless scenarios (sea dives, 85 deg dive, inverted, 42 deg wall at three speeds, stub terrain): no crash, lowest clearance 14 m, no false trigger at about 63 m level flight.",
+    "Chase camera, headless log: worst frame-to-frame jerk with shake off is 0.007 deg on screen, 0.005 m distance and 0.008 deg fov, at 7, 17, 33 ms and mixed frame times. An earlier log, before the last slide/look-in tuning, gave distance 19.4 to 25.3 m and fov 61 to 71 with afterburner, and 14.0 m / 55 deg on the brake.",
+    "Chase camera, GPU sequences opened and judged with the neighbours' real aircraft, terrain and effects: hard right turn, afterburner then brake, cockpit/outside/look-down switches, sea crash. The crash camera first sat inside the fireball; moved back and re-captured, the whole blast is now in frame.",
+    "Full mission in headless Chrome with a snapshot of the neighbours' terrain, entities, effects, UI, cockpit and symbology, flown by a scripted bot with rendering stubbed for fast-forward. Final files: cockpit grade S, 7858 points, 361 s; chase grade A, 7745 points, 385 s. Both 4 kills, 9 of 10 rings, missile beaten with flares.",
+    "Failure path in the browser (before the last small edits): with no flares the missile hits three times, grade F, state 'complete'. Headless: an idle player also reaches an end by himself, and restart returns to phase gates, score 0, 3 jets each time.",
+    "Free flight in the browser: 3 drones called and shot down, missile launch called and defeated, state stays 'playing'.",
+    "Live browser with synthetic DOM events: W/S/A/D/E, Shift (stops at full dry power, then lights the burner), Tab, Z, wheel, L (-75.5 deg and back), mouse look, X, V, P, N, I, J, F, Space, O, K, G and C all work. Pointer lock engaged in headless Chrome.",
+    "Pause: a hostile missile and the jet moved 0.000 m in 0.6 s. A simulated hidden tab pauses. After a crash, R respawns, including while the UI dialog has focus.",
+    "Mocked gamepad and touch data: stick, trigger with afterburner, view, pause, look and UI menu navigation work with a standard-mapping pad; touch stick and throttle values reach ctx.input.",
+    "Menu captures opened: jet sits right of the title with no symbology behind it; the attract look-down shot shows the ground through the jet. No console errors or warnings in the final runs."
+   ],
+   "knownIssues": [
+    "Throttle down is Z (and the wheel), not Ctrl: holding Ctrl while pressing W closes the browser tab.",
+    "KeyH opens the UI's help instead of toggling the helmet until ui.js changes; J works.",
+    "No physical gamepad, touch screen or real mouse was used. Those paths were tested only with mocked data and synthetic events, and pointer lock only in headless Chrome.",
+    "No human has judged the feel. The numbers and the captures are the only evidence for it.",
+    "The bot misses ring 5 in every full run (9 of 10). It flies gently at about 280 m/s, so I believe the ring is reachable, but a 10 of 10 run has not been demonstrated.",
+    "The 'mouse flies' option, inverted controls, Q rudder, arrow keys and reduced-motion mode were not tested in the browser.",
+    "Night was not looked at with the new camera, and I did not check quality levels other than low and high.",
+    "Integration results use a snapshot of the neighbours' work in progress. Rerun one mission after the final merge.",
+    "Sustained turn at 15,000 ft measures 4.16 g against a target of 4.6; the test controller does not hold the speed exactly, so the true value is uncertain.",
+    "If the last drones evade, the drone phase ends by itself after 170 s so the mission cannot lock up.",
+    "My modules allocate roughly 0.5 to 0.7 KB per frame in the headless test, which includes the test harness; not reduced to zero.",
+    "The ground-avoidance hand-back, wider lock cone and crash camera were the last tuning changes. Headless tests and both bot missions were rerun after the first two; the crash camera was checked by one sea-crash sequence, not over mountains."
+   ],
+   "perf": "1600x900, q=high, stub world, --perf. Cockpit pose 'forward': 4.73 ms before (untouched stub copy), 4.81 ms after. Pose 'chase': 4.71 ms before, 5.04 ms after. One run each, so the differences may be noise. CPU cost of input, director, weapons, flight and camera together, measured headless in Node: 0.005 ms per frame. Performance with all neighbours' final systems was not measured.",
+   "bestShots": [
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/sim/shots/turn.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/sim/shots/ab.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/sim/shots/crash.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/sim/shots/view.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/sim/shots/attract2.png"
+   ]
+  }
+ },
+ {
+  "key": "ui",
+  "r": {
+   "files": [
+    "ui/ui.js",
+    "ui/ui-about.js",
+    "ui/ui.css",
+    "ui/shell.html",
+    "sim/audio.js"
+   ],
+   "sharedChanges": [
+    {
+     "file": "(none edited)",
+     "change": "No shared file was changed in work/ui. The entries below are integration requirements for the other owners. ui-about.js is a new file imported by ui.js and must be copied along with it.",
+     "why": "Only owned files were edited."
+    },
+    {
+     "file": "sim/input.js",
+     "change": "Read ctx.input.touch = {stickX,stickY,throttle,lookX,lookY}, created on the first touch. stickX right +, stickY thumb pulled down = pull up = +, lookX right +, lookY up +. All four axes are -1..1 deflections like a gamepad stick (a rate, not a delta) and return to 0 on release. throttle is 0..1 and follows ac.throttleCmd unless the slider is being dragged, so input.js must write the touch throttle into ac.throttleCmd.",
+     "why": "The contract names the fields but not their signs or units."
+    },
+    {
+     "file": "sim/input.js",
+     "change": "Read ctx.settings.mouseMode ('look' = mouse turns the head, 'fly' = mouse steers the jet). ui.js sets the default 'look'. Also read the existing settings.sensitivity, invertY and motion.",
+     "why": "The mouse mode choice was requested, but ctx.settings has no field for it. It does nothing until input.js reads it."
+    },
+    {
+     "file": "sim/input.js",
+     "change": "Do not bind Escape or KeyH in flight. ui.js handles both in a window capture-phase keydown listener with stopImmediatePropagation: Esc = pause/resume, H = controls sheet. All keydown events are withheld from the sim while a menu or sheet is open. keyup is never intercepted.",
+     "why": "Avoids double handling. A sim listener registered on window in the capture phase before ui.create would bypass this; use normal bubble listeners."
+    },
+    {
+     "file": "sim/input.js",
+     "change": "If the sim releases pointer lock itself during play, ui.js treats it as the user pressing Esc and calls actions.pause(true).",
+     "why": "Browsers do not deliver the Esc keydown when it exits pointer lock."
+    },
+    {
+     "file": "sim/director.js",
+     "change": "actions.pause(b) must set both ctx.paused and ctx.game.state ('paused'/'playing'). Optional: provide actions.menu() to return to the attract flight. Without it, ui.js sets ctx.paused=false and game.state='menu', then calls ctx.sys.director.attract().",
+     "why": "UI screens follow ctx.game.state. 'Main menu' is not among the contract actions."
+    },
+    {
+     "file": "sim/director.js",
+     "change": "game.message.text is shown as a toast whenever the message object changes, and as the crash reason on the crash screen. Assign a new object for each message. Any rise in game.score while playing plays a chime.",
+     "why": "The UI compares by reference to avoid per-frame work."
+    }
+   ],
+   "verified": [
+    "Captured with shot.mjs --live and inspected: title (1600x900, 1280x640, 390x844, 844x390, night), settings, controls, about (top, scrolled, phone), in-flight cockpit and outside view, pause, crash, mission complete, and touch flight in portrait and landscape. Faults seen in the captures were fixed, including a clipped camera diagram, the phone title overrunning its gutter, a missing landscape scrim and a broken field diagram on narrow screens.",
+    "Scripted functional run using a test-only mock of ctx.actions: Tab and arrow navigation, focus trapped in the sheet, focus restored on close, no menu keydown leaking to the sim, W reaching the sim in flight, H and Esc pause/resume, time of day kept across start, settings writing through, view and DAS chips, idle fade, toasts, crash screen delay and restart.",
+    "Touch checked with synthetic pointer events: stick full right gives [1,0], release returns to [0,0], look pad, throttle drag and fire all work. In flight at both phone sizes the screen centre hit-tests to the canvas, and there is no horizontal overflow.",
+    "Font fallback checked by removing the Google Fonts link: the phone title and desktop controls layouts hold with system fonts.",
+    "AUDIO HAS NOT BEEN LISTENED TO BY ANYONE. It was only measured, by rendering the real graph through OfflineAudioContext at volume 0.7 in 26 scenarios: no NaN and highest peak 0.68, including a stress case with afterburner, explosions, flares, sonic booms and both warnings at once.",
+    "Measured RMS (dBFS): cockpit idle about -34, cruise -25, afterburner -17; outside idle -38, cruise from behind -25, afterburner from behind -18. Paused renders digital silence. Spectrum: after a rebalance most energy is above 60 Hz, with very little above 8 kHz.",
+    "Headset cues measured solo (dBFS RMS): breathing -40 at 1 g and -36 at 7 g, DAS shimmer -29, seeker search -30, lock -28, missile tone -27, pull-up -22. The view crossfade shows no gap or spike in 100 ms windows.",
+    "Live audio: the constructed node count stays at 140 through play, one-shots rise to 20 under stress and return to 0. The context suspends on pause and mute and resumes afterwards. Main-thread cost was about 4 microseconds per audio update with steady inputs.",
+    "The $400,000 figure was checked by web search: widely repeated, traced to 2015 press reports, so the panel says 'Press reports since 2015 have commonly put the helmet at about $400,000'. Other helmet facts come from docs/symbology.md and docs/cockpit-airframe.md."
+   ],
+   "knownIssues": [
+    "Nobody has listened to the audio. Timbre, harshness, loop audibility and the balance of cues against the engine need a human listening pass on speakers and headphones.",
+    "Everything ran against stub sim, effects and symbology with a mock of ctx.actions. Mission flow, real controls data, lock states, warnings and real event payloads are not integration-tested.",
+    "Not tested: Safari, Firefox, a physical phone, a real gamepad (menu navigation by pad is written but never run), a screen reader, real pointer lock with Esc, prefers-reduced-motion, tab hiding, and the optional spoken warnings.",
+    "The test browser allowed autoplay, so starting audio only from a user gesture is implemented but not proven under a normal autoplay policy.",
+    "Search growl is likely to be partly masked by the engine at full afterburner (growl about -32 dBFS against an engine bed of about -25 in the 250 Hz to 1 kHz band).",
+    "The Doppler effect is a stylised pitch shift from camera orbit and distance, not physical. There is no continuous sound for missiles or other aircraft in flight, only one-shots; an enemy launch is signalled only by the warning tone.",
+    "Some About panel statements depend on other modules: that the cockpit fades during the reveal, that the camera delay is shorter than the 2013 figure, and that flight data follows released footage. Recheck them after integration.",
+    "On touch there is no button for gear, autopilot, target marking or rudder.",
+    "On very short screens the title was checked down to 390 px high only.",
+    "Noise buffers are generated on the first gesture. Their cost was not timed separately and could cause one short hitch."
+   ],
+   "perf": "Pose forward, 1600x900, quality high, one 90-frame run each: stub build wallMs 4.78, this build 5.11. The 0.33 ms difference is from single runs and may be noise. The perf mode does not measure compositing of the DOM over the canvas, and audio was not started in it.",
+   "bestShots": [
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/ui/shots/tiny.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/ui/shots/night.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/ui/shots/play.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/ui/shots/settings.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/ui/shots/controls.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/ui/shots/about.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/ui/shots/m-title.png",
+    "/Users/dboll/.t3/scratch/2026-12-27-what-s-that-story-about-1701d435/work/ui/shots/l-fly.png"
+   ]
+  }
+ }
+]

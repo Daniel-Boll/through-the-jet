@@ -1,0 +1,6 @@
+node_modules/
+# per-agent working copies and captures, all reproducible or merged into src/
+work/
+shots/
+tools/.lock*
+.DS_Store

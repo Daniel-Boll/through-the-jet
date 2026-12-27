@@ -1,0 +1,3 @@
+// STUB. Owner: displays. Contract: create(ctx)->{update(dt), pcd:Texture (20x8in panoramic, linear emissive RGB as sRGB canvas), standby:Texture, setPage?}. Created BEFORE cockpit.
+import * as THREE from 'three';
+export function create(ctx) { const c = document.createElement('canvas'); c.width = 2048; c.height = 820; const x = c.getContext('2d'); x.fillStyle = '#02060a'; x.fillRect(0, 0, 2048, 820); x.fillStyle = '#3fd0a0'; x.font = '60px monospace'; x.fillText('PCD', 80, 120); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return { pcd: t, standby: t, update() {} }; }

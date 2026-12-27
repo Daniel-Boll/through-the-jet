@@ -1,0 +1,7 @@
+import { mk, run, R, stubH } from './mock.mjs';
+const wall = (x, z) => z < 0 ? Math.min(2000, -z * .9) : -40; // 42 deg wall to 2000 m
+const cases = { diveSea60: [null, [0, 3000, 0], -60, 0, 280], dive85: [null, [0, 4000, 0], -85, 0, 250], invertedDive: [null, [0, 2500, 0], -30, 180, 250], low90bank: [null, [0, 300, 0], -5, 100, 260], fastdive: [null, [0, 6000, 0], -45, 60, 380], wall: [wall, [0, 400, 9000], 0, 0, 260], wallfast: [wall, [0, 200, 9000], 0, 0, 330], wallslow: [wall, [0, 300, 6000], 0, 40, 140], lowlevel: [null, [0, 70, 0], 0, 0, 300], stub: [stubH, [0, 1000, 20000], -10, 0, 300] };
+for (const k in cases) { const [h, p, pi, ro, sp] = cases[k], c = mk(h || undefined), a = c.ac, { THREE } = await import('./mock.mjs');
+  a.pos.fromArray(p); a.quat.setFromEuler(new THREE.Euler(pi / R, 0, -ro / R, 'YXZ')); a.vel.set(0, 0, -sp).applyQuaternion(a.quat); let ev = 0, mn = 1e9, mg = 0, on = 0, warnT = 0, crash = null, osc = 0; c.on('gcas', e => { if (e.on) ev++; }); c.on('crash', e => crash = e.kind);
+  run(c, 40, t => { mn = Math.min(mn, a.altAGL); mg = Math.max(mg, a.g); if (c.sys.flight.gcas.on) on += 1 / 60; if (c.hmd.warnings.length && !warnT) warnT = t; });
+  console.log(k, JSON.stringify({ crash, activations: ev, onS: +on.toFixed(1), minAGL: Math.round(mn), g: +mg.toFixed(1), warnT: +warnT.toFixed(1), end: [Math.round(a.altAGL), Math.round(a.roll * R), Math.round(a.pitch * R), Math.round(a.tas)] })); }
