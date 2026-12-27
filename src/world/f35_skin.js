@@ -126,10 +126,7 @@ void main(){
   n=n*.38+vec2(wx-w0,wy-w0)*.20;
   float cloud=fbm(q*.9+3.,4),fine=fbm(q*vec2(9.,14.),4),streak=strk(q*vec2(.55,17.)),grain=vnoise(q*160.),patchy=smoothstep(.45,.62,fbm(q*vec2(2.2,3.1)+17.,4));
   float dirt=sat(b3.g*1.6+b5.g*2.2)*.8;
-  // Have-Grey skin stays blue-neutral in warm sun. The real sky contribution below
-  // keeps the shaded face readable instead of letting golden-hour key light turn the
-  // whole jet brown.
-  vec3 skin=vec3(.142,.151,.163),tape=vec3(.218,.224,.229);
+  vec3 skin=vec3(.150,.148,.139),tape=vec3(.232,.226,.208);
   vec3 c=skin*(1.-.42*m.b);
   c*=1.+(cloud-.47)*.26+(streak-.47)*.26+(fine-.47)*.12+(grain-.5)*.10;
   vec3 t=tape*(1.+(cloud-.47)*.25+(fine-.47)*.35+(streak-.47)*.2+(grain-.5)*.12);
@@ -164,15 +161,10 @@ export function finish(ctx, scene, m, key, heat = HEAT, extra = {}) { return sce
 // Skin. open: discards the gear bay openings so the bays are real holes when the gear is out.
 export function skinMat(ctx, tex, scene, open = false) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1, envMapIntensity: 1 });
-  const skyEdit = scene === 'world' ? [
-    ['#include <emissivemap_fragment>', `vec3 bn=inverseTransformDirection(normal,viewMatrix);float sheen=pow(max(dot(bn,uKeyDir),0.),.35);vec3 skyFill=atmoAmbient(normalize(vec3(0.,1.,0.)))*mix(.40,.012,uNight)+vec3(.12,.16,.22)*(1.-uNight);totalEmissiveRadiance+=diffuseColor.rgb*skyFill+vec3(.018,.016,.012)*sheen;`],
-    ['#include <lights_fragment_end>', 'reflectedLight.directDiffuse*=vec3(.92,.96,1.04);reflectedLight.directSpecular*=vec3(.94,.97,1.03);']
-  ] : [];
   wrapHA(m, 'f35skin' + open, { v: 'varying vec2 vSk;varying vec3 vBody;', vb: 'vSk=uv;vBody=position;', f: 'varying vec2 vSk;varying vec3 vBody;uniform sampler2D tSA,tSB,tAO;float skAO=1.;vec4 skA,skB;', u: { tSA: { value: tex.a }, tSB: { value: tex.b }, tAO: tex.ao } }, [
     ['#include <map_fragment>', (open ? 'if(vBody.y<-.9){float ax=abs(vBody.x),st=vBody.z+3.35;if((ax<.33&&st>2.28&&st<3.72)||(ax>1.24&&ax<1.98&&st>8.66&&st<10.5&&vBody.y>-1.8))discard;}' : '') + 'skA=texture2D(tSA,vSk);skB=texture2D(tSB,vSk);skAO=texture2D(tAO,vSk).r;diffuseColor.rgb=skA.rgb*skA.rgb;'],
     ['#include <roughnessmap_fragment>', 'float roughnessFactor=skB.z;'], ['#include <metalnessmap_fragment>', 'float metalnessFactor=skA.a;'],
     ['#include <normal_fragment_maps>', `{vec3 e0=dFdx(-vViewPosition),e1=dFdy(-vViewPosition);vec2 t0=dFdx(vSk),t1=dFdy(vSk);vec3 q1=cross(e1,normal),q0=cross(normal,e0),T=q1*t0.x+q0*t1.x,B=q1*t0.y+q0*t1.y;float d=max(dot(T,T),dot(B,B)),sc=d==0.?0.:inversesqrt(d);vec2 nn=(skB.xy-.50196)*2.;normal=normalize(normal-(T*nn.x+B*nn.y)*sc);}`],
-    ...skyEdit,
     AO]);
   return finish(ctx, scene, m, 'sk' + open);
 }

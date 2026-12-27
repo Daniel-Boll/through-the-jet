@@ -34,9 +34,7 @@ export function create(ctx) {
   const mHalf = fsMaterial(OUTV + `uniform sampler2D tW,tC,tCD,tCl;uniform float uCl,uCk,uReveal,uFullIR;uniform mat4 uInvCk;` + COMMON + LIGHT_GLSL + FRONT + FIELD + `
     void main(){vec3 w=litWorld(vUv);float mw=luma(w),mt=-1.;
     if(uCk>.5){vec4 c=litCockpit(vUv);float m=0.,e,t;if(uReveal>0.){vec4 q=uInvCk*vec4(vUv*2.-1.,1.,1.);vec4 g=textureLod(tCD,vUv,0.);front(normalize(q.xyz/q.w),vec3(0.,0.,1.),g.w>.05?g.z/g.w:1.2,m,e,t);m*=field(vUv);mt=m*max(c.a,uFullIR);}w=w*(1.-c.a)*(1.-m*uFullIR)+c.rgb*(1.-(.95+.03*uFullIR)*m);}
-    // Bloom is an energy pass. Keep metering alpha untouched while extracting only bright emitters and glints.
-    float bm=smoothstep(.72,1.65,luma(w));
-    w=clamp(w,vec3(0.),vec3(2e4));o=vec4(w*bm,min(mix(luma(w),mw,max(mt,0.)),50.));}`, U); // a = metering luminance: behind a dissolved jet the eye stays adapted to the outside world
+    w=clamp(w,vec3(0.),vec3(2e4));o=vec4(w,min(mix(luma(w),mw,max(mt,0.)),50.));}`, U); // a = metering luminance: behind a dissolved jet the eye stays adapted to the outside world
   const uB = { tSrc: T(), tAdd: T(), uTexel: V(2), uFirst: F(), uMix: F(.6) };
   const mDown = fsMaterial(OUTV + `uniform sampler2D tSrc;uniform vec2 uTexel;uniform float uFirst;
     float al=0.;vec3 s(float x,float y){vec4 v=textureLod(tSrc,vUv+vec2(x,y)*uTexel,0.);al+=v.a;return v.rgb;}float w(vec3 c){return 1./(1.+uFirst*max(c.r,max(c.g,c.b)));}
@@ -68,20 +66,17 @@ export function create(ctx) {
     else o=vec4(0.);}`, uSt);
 
   // --- full-res composite
-  const uM = { ...U, uNv: F(), uVid: F(1), uSeeOut: F(), uG: V(2), uChase: V(4), uSunCol: V(3), uRollA: F(), uDay: F(1), uWarm: F(), uTx: V(2), uMotion: F(1) };
-  const mMain = fsMaterial(OUTV + `uniform sampler2D tW,tWD,tC,tCD,tCl,tIR,tBloom,tStat;uniform float uCl,uCk,uReveal,uFullIR,uNv,uVid,uNight,uFrame,uRollA,uDay,uMotion;uniform mat4 uInvCk,uInvW,uPrevViewProj;uniform vec3 uSunDir,uSunCol,uCamPos,uPrevCamPos;uniform vec4 uChase;uniform vec2 uTx,uRes;` + COMMON + `
+  const uM = { ...U, uNv: F(), uVid: F(1), uSeeOut: F(), uG: V(2), uChase: V(4), uSunCol: V(3), uRollA: F(), uDay: F(1), uWarm: F(), uTx: V(2) };
+  const mMain = fsMaterial(OUTV + `uniform sampler2D tW,tC,tCD,tCl,tIR,tBloom,tStat;uniform float uCl,uCk,uReveal,uFullIR,uNv,uVid,uNight,uFrame,uRollA,uDay;uniform mat4 uInvCk,uInvW;uniform vec4 uChase;uniform vec3 uSunDir,uSunCol;uniform vec2 uTx,uRes;` + COMMON + `
 #include <tonemapping_pars_fragment>
 ` + LIGHT_GLSL + FRONT + FIELD + `
     float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
     vec3 wld(vec2 p){return litWorld(p);}
-    vec2 reproj(vec2 p,float dist){vec4 q=uInvW*vec4(p*2.-1.,1.,1.);vec3 d=normalize(q.xyz/q.w);vec3 prev=d*max(dist,4.)+(uCamPos-uPrevCamPos);vec4 c=uPrevViewProj*vec4(prev,1.);return c.xy/max(c.w,1e-4)*.5+.5;}
     vec3 nrm(vec4 t){vec2 n=t.xy/max(t.w,.01)*2.-1.;return vec3(n,sqrt(max(0.,1.-dot(n,n))));}
     vec3 phos(float v){v=max(v,0.);return mix(vec3(.055,.80,.20),vec3(.46,1.,.58),sat(v*v*.85))*v;} // monochrome phosphor; the eye desaturates the brightest parts
     void main(){
       vec3 w=wld(vUv);
-      // Short-shutter world blur from camera reprojection and the distance buffer. Near ownship stays crisp.
-      if(uChase.z>0. && uMotion>0.){vec4 wd=textureLod(tWD,vUv,0.);float dist=max(wd.g*1000.,4.),far=smoothstep(70.,420.,dist);vec2 mv=(reproj(vUv,dist)-vUv)*uChase.z*58.*far*uMotion;float ml=length(mv);
-        if(ml>.00015){vec3 sum=w;float wt=1.;for(int i=1;i<4;i++){float fi=float(i);vec2 p=clamp(vUv+mv*(fi/3.-.5),vec2(.002),vec2(.998));vec4 di=textureLod(tWD,p,0.);float dz=abs(di.g-wd.g)/max(wd.g,.025),gate=exp(-dz*dz*18.)*step(.01,di.a);sum+=wld(p)*gate;wt+=gate;}w=sum/wt;}}
+      if(uChase.z>0.){vec2 r=vUv-uChase.xy;float k=smoothstep(.3,.95,length(r*vec2(uRes.x/uRes.y,1.)))*uChase.z;if(k>.0005){float j=ign(gl_FragCoord.xy+5.588*mod(uFrame,64.))-.5;for(int i=1;i<5;i++)w+=wld(vUv-r*k*(float(i)+j)*.25);w*=.2;}}
       vec4 q=uInvW*vec4(vUv*2.-1.,1.,1.);vec3 dw=normalize(q.xyz/q.w);
       float E=texelFetch(tStat,ivec2(0),0).r,al=texelFetch(tStat,ivec2(0),0).g,vis=texelFetch(tStat,ivec2(2,0),0).r;
       vec3 x=w,disp=vec3(0.);vec4 c=vec4(0.);float gh=0.;
@@ -109,7 +104,7 @@ export function create(ctx) {
           vec2 pp=floor(gl_FragCoord.xy/1.6)+uFrame*vec2(13.7,9.1);float n=h12(pp)+h12(pp+37.)-1.;L+=n*(.05+.13*sqrt(max(L,0.)))*.75*(1.-.75*c.a);
           float k=uNv*fl*(1.-m*mix(smoothstep(.04,.7,c.a),1.,uFullIR));disp+=phos(max(L,0.)*.62)*k;x*=1.-.92*k*(1.-c.a);}
       }
-      vec3 bl=textureLod(tBloom,vUv,0.).rgb;x+=bl*.055;
+      vec3 bl=textureLod(tBloom,vUv,0.).rgb;x=mix(x,bl,.045);
       // eye glare around the sun: veil + faint starburst that rolls with the head
       float sd=dot(dw,uSunDir);if(vis>.001&&sd>.2){float an=acos(min(sd,1.));vec3 up=abs(uSunDir.y)>.98?vec3(1.,0.,0.):vec3(0.,1.,0.),sx=normalize(cross(up,uSunDir)),sy=cross(uSunDir,sx);float ph=atan(dot(dw,sy),dot(dw,sx))+uRollA;
         float st=pow(abs(cos(ph*3.+.4)),70.)+.55*pow(abs(cos(ph*4.+1.3)),110.)+.35*pow(abs(cos(ph*7.)),40.);
@@ -118,12 +113,10 @@ export function create(ctx) {
       float rod=smoothstep(9.,55.,E)*.6;float lm=luma(x);x=mix(x,lm*vec3(.80,.96,1.24),rod*smoothstep(.75,.05,lm*E));
       x*=E;
       vec2 v=vUv*2.-1.;float vg=dot(v*vec2(.86,1.),v*vec2(.86,1.));x*=1.-(uCk>.5?.20:.13)*vg*vg*.55;
-      // A pre-curve shoulder protects moonlit water and snow from a hard white clip while retaining hot cores.
-      float prePeak=max(x.r,max(x.g,x.b));float shoulder=mix(.92,1.60,uNight);x/=1.+max(prePeak-.72,0.)*shoulder;
       x=AgXToneMapping(x);
       // grade: AgX is flat by design; add contrast around mid grey, saturation, and a touch of warm highlight / cool shadow
-      x=pow(max(x,vec3(0.)),vec3(1.07))*1.065;float l=luma(x);x=mix(vec3(l),x,1.13);x*=mix(vec3(.97,1.,1.045),vec3(1.018,1.,.982),smoothstep(.025,.62,l));x=sat3(x);
-      x=x+disp;float peak=max(x.r,max(x.g,x.b));x/=1.+max(peak-1.,0.)*1.25;
+      x=pow(x,vec3(1.13))*1.09;float l=luma(x);x=mix(vec3(l),x,1.18);x*=mix(vec3(.965,1.,1.045),vec3(1.025,1.,.97),smoothstep(.02,.6,l));x=sat3(x);
+      x=x+disp;x=x/(1.+max(max(x.r,max(x.g,x.b))-1.,0.));
       x=mix(12.92*x,1.055*pow(max(x,vec3(0.)),vec3(1./2.4))-.055,step(.0031308,x));
       o=vec4(x+(ign(gl_FragCoord.xy+5.588*mod(uFrame,64.))-.5)/1023.,1.);}`, uM);
 
@@ -180,7 +173,6 @@ export function create(ctx) {
     if (sun.z < -.05) uSt.uSunUv.value.set(sun.x / -sun.z * pr[0] * .5 + .5, sun.y / -sun.z * pr[5] * .5 + .5, pr[5] * .5); else uSt.uSunUv.value.z = 0;
     const sd = ctx.sys.atmosphere?.sunColor; if (sd) uM.uSunCol.value.copy(sd); else uM.uSunCol.value.set(3, 2.8, 2.4); uM.uRollA.value = e.roll + a.roll * .2 + e.yaw * .3;
     // chase: a little radial blur that grows with speed, centred on the direction of flight
-    uM.uMotion.value = THREE.MathUtils.clamp(ctx.settings.motion ?? 1, 0, 1);
     uM.uChase.value.set(.5, .5, 0, 0); if (!ck) { sun.copy(a.gammaDir).applyQuaternion(q1); if (sun.z < -.2) { uM.uChase.value.x = THREE.MathUtils.clamp(sun.x / -sun.z * pr[0] * .5 + .5, .2, .8); uM.uChase.value.y = THREE.MathUtils.clamp(sun.y / -sun.z * pr[5] * .5 + .5, .2, .8); } uM.uChase.value.z = .017 * sm(a.tas, 170, 450) * (ctx.settings.motion ?? 1) * (sun.z < -.2 ? 1 : 0); }
   }
   const m1 = new THREE.Matrix4(), q1 = new THREE.Quaternion();
