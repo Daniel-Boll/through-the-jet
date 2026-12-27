@@ -19,7 +19,7 @@ try {
   const p = await b.newPage({ viewport: { width: +(A.w || 1600), height: +(A.h || 900) }, deviceScaleFactor: +(A.dpr || 1) });
   const seen = new Set(); p.on('console', m => { const t = m.text(); if ((m.type() === 'error' || m.type() === 'warning' || A.verbose) && !seen.has(t)) { seen.add(t); console.log('[' + m.type() + ']', t.slice(0, 3000)); } }); p.on('pageerror', e => { console.log('[pageerror]', (e.stack || String(e)).slice(0, 2000)); code = 1; });
   const qs = new URLSearchParams(); if (!A.live) qs.set('test', '1'); if (A.perf) qs.set('perf', '1'); qs.set('q', A.q || 'high');
-  const t1 = Date.now(); await p.goto('file://' + root + '/dist/index.html?' + qs);
+  const t1 = Date.now(); await p.goto((A.url || 'file://' + root + '/dist/index.html') + '?' + qs);
   await p.waitForFunction(() => window.__ready || window.__error, null, { timeout: 180000 }); const err = await p.evaluate(() => window.__error); if (err) throw new Error(err);
   console.log('boot ms', Date.now() - t1);
   const run = (c) => p.evaluate(`(async()=>{const sim=window.__sim,ctx=sim.ctx;${c}})()`);

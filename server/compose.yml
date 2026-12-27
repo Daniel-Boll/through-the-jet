@@ -1,0 +1,82 @@
+# https://jet.daniel-boll.me: Through the jet, one static page (~/through-the-jet/site/index.html).
+# Written by server/deploy.sh, managed in Dokploy: Through the jet / web.
+services:
+  web:
+    image: caddy:2.11.6-alpine@sha256:d44355d3c2149dc580ce2cac735955d1c08d3d00882c30489c241aa51a5c10d9
+    command: ["sh", "-c", "printenv CADDYFILE | exec caddy run --config - --adapter caddyfile"]
+    user: "10001:10001"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    networks: [dokploy-network]
+    pids_limit: 128
+    mem_limit: 128m
+    cpus: 1
+    tmpfs:
+      - /data:rw,noexec,nosuid,nodev,size=4m,uid=10001,gid=10001,mode=0700
+      - /config:rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700
+    environment:
+      CADDYFILE: |
+        {
+          admin off
+          auto_https off
+          persist_config off
+        }
+        :8080 {
+          header {
+            -Server
+            X-Content-Type-Options nosniff
+            Referrer-Policy no-referrer
+            X-Robots-Tag "noindex, nofollow"
+            Strict-Transport-Security "max-age=31536000"
+            Permissions-Policy "camera=(), microphone=(), geolocation=()"
+          }
+          handle /health {
+            respond "ok"
+          }
+          handle {
+            root * /srv/site
+            encode zstd gzip
+            header Content-Security-Policy "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src data: blob:; connect-src 'self' data: blob:; worker-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            header Cache-Control no-cache
+            file_server
+          }
+          handle_errors {
+            respond "{err.status_code}" {err.status_code}
+          }
+        }
+    volumes:
+      - type: bind
+        source: /home/dboll/through-the-jet
+        target: /srv
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      start_interval: 2s
+    logging:
+      options: {max-size: 1m, max-file: "2"}
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.services.throughthejet.loadbalancer.server.port=8080
+      - traefik.http.routers.throughthejet-http.rule=Host(`jet.daniel-boll.me`)
+      - traefik.http.routers.throughthejet-http.entrypoints=web
+      - traefik.http.routers.throughthejet-http.middlewares=throughthejet-https
+      - traefik.http.routers.throughthejet-http.service=throughthejet
+      - traefik.http.middlewares.throughthejet-https.redirectscheme.scheme=https
+      - traefik.http.middlewares.throughthejet-https.redirectscheme.permanent=true
+      - traefik.http.routers.throughthejet.rule=Host(`jet.daniel-boll.me`)
+      - traefik.http.routers.throughthejet.entrypoints=websecure
+      - traefik.http.routers.throughthejet.tls=true
+      - traefik.http.routers.throughthejet.tls.certresolver=letsencrypt
+      - traefik.http.routers.throughthejet.service=throughthejet
+networks:
+  dokploy-network:
+    external: true
