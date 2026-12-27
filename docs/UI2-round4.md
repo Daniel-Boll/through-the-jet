@@ -1,0 +1,17 @@
+# UI 2, round 4: real pictures on the Home page (folder work/u_home)
+
+State: the composition is right (title, two large buttons, time rail, bottom row); keep it. Evidence of the faults: work/rv/m3/a.png, work/rv/m3/d.png, work/u_home/shots/final-portrait.png. Design and rules: docs/UI2.md, docs/UI2-round3.md "Order HOME" and its rules for both. Where measures differ, this file wins.
+Files: src/cockpit/displays.js, src/ui/page_home.js, tests/ui-layout.js, UI-API.md. The camera is being worked on elsewhere; leave it.
+
+1. **The pictures are empty.** "TSD" is a circle on a blank panel, "DAS" is blank, both buttons hold placeholder strokes. Cause to confirm: drawMenu() sets every raster invisible, and menu fills cover the places where rasters go. Change the structure, do not patch it:
+   a. The menu takes portals 1 to 3 (x 0 to 1920). Portal 4 (x 1920 to 2560) is a REAL flight portal drawn by the existing path draw(4) / portal(3), own scissor, normal rate, TSD as main page and its two small pages below, exactly as in flight. No copy of that code; no menu drawing inside that rectangle. Menu drawing has its own scissor, x 0 to 1920. The status strip is drawn by strip() as in flight.
+   b. Mission picture: the real map raster (map1 with setMap, as in TSD), centred on the mission's course, scaled so that all rings are visible, the real route and rings from the director's course over it. North up, crisp, coast and mountains clear.
+   c. Free flight picture: the real picture raster (eots, as in TFLIR) looking ahead from the jet, about 10 frames per second, or a second map at a wide scale in relief if that looks better. Judge by looking.
+   d. When the menu closes every page is back exactly as before: compare a flight capture before and after opening the menu, pixel by pixel, and print the difference.
+2. **Measures**, menu width 1920, margin 72: title baseline 236; sentence 300, 36 units, light grey, contrast at least 7:1. Buttons y 344 to 700: two of 876 with gap 24, or three of 576 with gap 24 when Run exists. Name band 104 high: name 48 Bold, line 28 Regular, near-white on dark, at least 7:1. Focused button: band filled in the bright accent colour, BOTH lines dark.
+3. **Time of day** y 740 to 890: a horizon line at y 850 over the full width, a smooth arc over it 90 high, five discs ON the arc in true order (morning low left, noon at the top, golden hour low right, dusk on the horizon, night a crescent moon beyond it), radius 16, the chosen one 24 and filled bright. Names under the horizon line, 30 units, chosen one white bold, others at least 4.5:1. Nothing closer than 24 units to a button. Bottom row y 920 to 990.
+4. **Portrait** is broken: title on top of the status strip, everything squeezed into a corner, Settings / Controls / About missing. Draw the portrait page into portal 1 (x 0 to 640, y 128 to 1024), sizes as in round 3, nothing of the landscape page. The other three portals stay normal flight portals.
+5. **Tests**: read pixels back. Standard deviation of picture areas above a sensible limit (an empty panel fails), text contrast measured from the texture, no menu pixel inside x 1920 to 2560. tests/ui-input.js still passes.
+6. **Proof**: dump the display texture 2560 x 1024 at 1:1 to PNG for landscape with and without Run, focus on each button, at night, and portrait. Look at each at full size and correct until you would sign it.
+
+Report item by item: done or not, with path or real output.
