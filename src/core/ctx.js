@@ -3,9 +3,9 @@ import * as THREE from 'three';
 
 export const QUALITY = {
   low:    { scale: 0.6,  msaa: 0, cloudScale: 0.25, cloudSteps: 40, terrainDetail: 0.6, shadow: 1024 },
-  medium: { scale: 0.8,  msaa: 4, cloudScale: 0.33, cloudSteps: 56, terrainDetail: 0.8, shadow: 2048 },
-  high:   { scale: 1.0,  msaa: 4, cloudScale: 0.5,  cloudSteps: 72, terrainDetail: 1.0, shadow: 2048 },
-  ultra:  { scale: 1.25, msaa: 4, cloudScale: 0.5,  cloudSteps: 110, terrainDetail: 1.3, shadow: 4096 },
+  medium: { scale: 0.8,  msaa: 0, cloudScale: 0.33, cloudSteps: 56, terrainDetail: 0.8, shadow: 2048 },
+  high:   { scale: 1.0,  msaa: 0, cloudScale: 0.5,  cloudSteps: 72, terrainDetail: 1.0, shadow: 2048 },
+  ultra:  { scale: 1.25, msaa: 2, cloudScale: 0.5,  cloudSteps: 80, terrainDetail: 1.3, shadow: 4096 },
 };
 
 export function createCtx(renderer) {
@@ -16,6 +16,7 @@ export function createCtx(renderer) {
     size: new THREE.Vector2(1, 1),          // internal render size in px (after quality scale)
     cssSize: new THREE.Vector2(1, 1),
     time: 0, dt: 0, frame: 0, paused: false,
+    dynScale: 1, dynEnabled: true,
 
     worldScene: new THREE.Scene(),           // everything outside; world frame (m): +X east, +Y up, -Z north
     cockpitScene: new THREE.Scene(),         // ownship in BODY frame; origin = pilot eye; +X right, +Y up, -Z forward

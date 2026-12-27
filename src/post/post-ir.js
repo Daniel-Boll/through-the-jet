@@ -34,12 +34,13 @@ export function createIR(ctx, shared) {
       vec4 f=textureLod(tHalo,uv,0.);T+=.45*clamp(T-f.r,-.12,.12);
       vec4 L=tent(tLoc,uv),W=tent(tWide,uv);float sg=sqrt(max(L.g-L.r*L.r,0.)),sw=sqrt(max(W.g-W.r*W.r,0.));
       float g=(T-lo)/span;                                                             // global AGC
-      float l=.5+.42*(T-L.r)/(sg*1.35+span*.075),lw=.5+.45*(T-W.r)/(sw*1.7+span*.12);  // two scales of local contrast (plateau equalisation look)
+      float l=.5+.46*(T-L.r)/(sg*1.35+span*.075),lw=.5+.48*(T-W.r)/(sw*1.7+span*.12);  // two scales of local contrast (plateau equalisation look)
       float me=clamp((st.b-lo)/span,.12,.88);g=g<1.?pow(max(g,0.),clamp(log(.41)/log(me),.65,2.2)):g; // auto gamma: the median of the scene sits at a fixed grey, whatever the horizon and sky do to the range
       float gc=g<.8?g:.8+.11*log(1.+(g-.8)/.11);                                        // shoulder for hot targets
       float ts=sat(T/max(lo+.35*span,.12));gc=mix(gc,max(gc,.40*ts*ts),r.b); // sky below the ground range keeps a gradient instead of clipping
-      float x=mix(gc,l,.24)+(lw-.5)*.26;x=mix(x,gc,smoothstep(1.,2.2,g)*.8);
+      float x=mix(gc,l,.30)+(lw-.5)*.30;x=mix(x,gc,smoothstep(1.,2.2,g)*.8);
       x=mix(x,gc*.9,r.b*.65);                                                          // clear sky: no local stretch, keep it calm and dark
+      float hot=smoothstep(.74,.96,ts);x=max(x,gc+hot*.035);                            // preserve a crisp hot-target core above the halo
       x=max(x,0.);
       // aperture mosaic, fixed to the airframe
       int a,b;float s;pick(d,a,b,s);float w=.5+.5*sat(s/.045);float ga=h11(float(a)*7.3+1.),gb=h11(float(b)*7.3+1.);float gain=mix(gb,ga,w)-.5;x=x*(1.+gain*.10)+gain*.022;

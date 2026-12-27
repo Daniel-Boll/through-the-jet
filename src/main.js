@@ -13,17 +13,36 @@ renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.toneMapping = T
 renderer.setClearColor(0, 0);
 const ctx = createCtx(renderer), S = ctx.sys; window.__ctx = ctx;
 let rtWorld, rtCockpit, rtHmd;
-function setQuality(name) { ctx.quality = name; ctx.q = QUALITY[name]; resize(); ctx.emit('quality', name); }
+const dyn = { ema: 16.7, over: 0, under: 0, cooldown: 0, lastSample: 0 };
+function setQuality(name) { ctx.quality = name; ctx.q = QUALITY[name]; ctx.dynScale = 1; dyn.ema = 16.7; dyn.over = dyn.under = 0; dyn.cooldown = 2.2; resize(); ctx.emit('quality', name); }
 ctx.setQuality = setQuality;
 function resize() {
   const w = innerWidth, h = innerHeight, pr = Math.min(devicePixelRatio || 1, 2);
-  const base = Math.min(pr, Math.sqrt(3.7e6 / (w * h))) * ctx.q.scale * (ctx.dynScale || 1); // ~2560x1440 budget at scale 1
+  const dynScale = ctx.dynEnabled ? THREE.MathUtils.clamp(ctx.dynScale || 1, .6, 1) : 1;
+  const base = Math.min(pr, Math.sqrt(3.7e6 / (w * h))) * ctx.q.scale * dynScale; // ~2560x1440 budget at scale 1
   const W = Math.max(2, Math.round(w * base)), H = Math.max(2, Math.round(h * base));
   ctx.cssSize.set(w, h); renderer.setPixelRatio(1); renderer.setSize(W, H, false); ctx.size.set(W, H); ctx.U.uRes.value.set(W, H);
   rtWorld?.dispose(); rtCockpit?.dispose(); rtHmd?.dispose();
   rtWorld = makeRT(W, H, { count: 2, depthBuffer: true, resolveDepthBuffer: false, samples: ctx.q.msaa }); rtCockpit = makeRT(W, H, { count: 2, depthBuffer: true, resolveDepthBuffer: false, samples: ctx.q.msaa }); rtHmd = makeRT(W, H);
   for (const c of [ctx.worldCamera, ctx.cockpitCamera]) { c.aspect = w / h; c.updateProjectionMatrix(); }
   for (const k in S) S[k].resize?.(W, H);
+}
+function dynamicResolutionSample(frameMs) {
+  if (TEST || !ctx.dynEnabled || ctx.paused || document.hidden) return;
+  const sample = THREE.MathUtils.clamp(frameMs, 8, 50);
+  dyn.ema += (sample - dyn.ema) * .08;
+  dyn.cooldown = Math.max(0, dyn.cooldown - Math.max(ctx.dt, .001));
+  if (dyn.cooldown > 0) return;
+  if (dyn.ema > 13.4) { dyn.over++; dyn.under = 0; } else if (dyn.ema < 10.7) { dyn.under++; dyn.over = 0; } else { dyn.over = Math.max(0, dyn.over - 1); dyn.under = Math.max(0, dyn.under - 1); }
+  let next = ctx.dynScale || 1;
+  if (dyn.over >= 18) { next = Math.max(.6, next - .05); dyn.over = 0; }
+  else if (dyn.under >= 120) { next = Math.min(1, next + .04); dyn.under = 0; }
+  if (Math.abs(next - (ctx.dynScale || 1)) < .001) return;
+  ctx.dynScale = next;
+  const t0 = performance.now(); resize();
+  // Allocation is intentionally rate-limited. Reset the filter after a resize
+  // so the allocation hitch cannot trigger an immediate second resize.
+  dyn.cooldown = 2.2; dyn.ema = Math.max(12.2, Math.min(15.5, performance.now() - t0 + 12));
 }
 const qHead = new THREE.Quaternion(), eul = new THREE.Euler(0, 0, 0, 'YXZ'), v = new THREE.Vector3(), qi = new THREE.Quaternion(), m4 = new THREE.Matrix4();
 let ownWorld, ownCockpit;
@@ -42,7 +61,7 @@ function updateLights() {
   const k = ctx.U.uKeyDir.value; ctx.worldSun.position.copy(ctx.worldCamera.position).addScaledVector(k, 100); ctx.worldSun.target.position.copy(ctx.worldCamera.position); ctx.worldSun.target.updateMatrixWorld();
   qi.copy(ctx.ac.quat).invert(); ctx.cockpitSun.position.copy(k).applyQuaternion(qi).multiplyScalar(6).add(v.set(0, -.4, -.1)); ctx.cockpitSun.target.position.set(0, -.4, -.1);
   ctx.cockpitScene.environmentRotation.setFromQuaternion(qi);
-  if (!ctx.cockpitSun.castShadow) { const L = ctx.cockpitSun; L.castShadow = true; const c = L.shadow.camera; c.left = c.bottom = -1.5; c.right = c.top = 1.5; c.near = .5; c.far = 14; L.shadow.mapSize.set(ctx.q.shadow, ctx.q.shadow); L.shadow.bias = -.0006; L.shadow.normalBias = .004; L.shadow.radius = 2; }
+  if (!ctx.cockpitSun.castShadow) { const L = ctx.cockpitSun; L.castShadow = true; const c = L.shadow.camera; c.left = c.bottom = -1.5; c.right = c.top = 1.5; c.near = .5; c.far = 14; L.shadow.mapSize.set(ctx.q.shadow, ctx.q.shadow); L.shadow.bias = -.00025; L.shadow.normalBias = .012; L.shadow.radius = 2; }
 }
 // --- GPU timing (only with ?perf)
 const tq = params.has('perf') && ctx.gl.getExtension('EXT_disjoint_timer_query_webgl2'), timers = {}, pend = [];
@@ -64,19 +83,22 @@ function render() {
   timed('world', () => { renderer.setRenderTarget(rtWorld); renderer.clear(); renderer.render(ctx.worldScene, ctx.worldCamera); renderer.setRenderTarget(null); });
   timed('clouds', () => S.clouds.render(rtWorld));
   if (ctx.view === 'cockpit') timed('cockpit', () => { renderer.setRenderTarget(rtCockpit); renderer.clear(); renderer.render(ctx.cockpitScene, ctx.cockpitCamera); renderer.setRenderTarget(null); });
-  timed('hmd', () => { renderer.setRenderTarget(rtHmd); renderer.clear(); if ((ctx.hmd.on || ctx.view === 'chase') && !ctx.game.attract && ctx.game.state !== 'complete' && !ctx.ac.crashed) S.symbology.render(rtHmd); renderer.setRenderTarget(null); });
+  timed('hmd', () => { renderer.setRenderTarget(rtHmd); renderer.clear(); if ((ctx.hmd.on || ctx.view === 'chase') && !ctx.game.attract && !ctx.ac.crashed) S.symbology.render(rtHmd); renderer.setRenderTarget(null); });
   timed('post', () => S.post.render({ world: rtWorld, clouds: S.clouds, cockpit: rtCockpit, hmd: rtHmd }));
   if (tq) pollTimers();
 }
 let last = 0;
-function loop(t) { requestAnimationFrame(loop); const dt = Math.min(.05, (t - last) / 1000 || .016); last = t; update(dt); render(); }
+function loop(t) { requestAnimationFrame(loop); const dt = Math.min(.05, (t - last) / 1000 || .016), begin = performance.now(); dynamicResolutionSample(last ? Math.max(dt * 1000, begin - dyn.lastSample) : 16.7); last = t; dyn.lastSample = begin; update(dt); render(); }
 
 async function boot() {
   S.ui = ui.create(ctx); S.ui.progress(.02, 'Starting');
   const tick = () => new Promise(r => setTimeout(r, 0));
   if (params.get('q')) { ctx.quality = params.get('q'); ctx.q = QUALITY[ctx.quality]; }
-  S.atmosphere = atmosphere.create(ctx); S.clouds = clouds.create(ctx); S.terrain = terrain.create(ctx); await tick();
-  S.entities = entities.create(ctx); S.effects = effects.create(ctx); S.displays = displays.create(ctx); S.cockpit = cockpit.create(ctx); await tick();
+  S.atmosphere = atmosphere.create(ctx); S.ui.progress(.04, 'Preparing atmosphere'); await tick();
+  S.clouds = clouds.create(ctx); S.ui.progress(.07, 'Preparing clouds'); await tick();
+  S.terrain = terrain.create(ctx); S.ui.progress(.10, 'Preparing terrain'); await tick();
+  S.entities = entities.create(ctx); await tick(); S.effects = effects.create(ctx); await tick();
+  S.displays = displays.create(ctx); await tick(); S.cockpit = cockpit.create(ctx); S.ui.progress(.15, 'Building cockpit'); await tick();
   ownWorld = buildF35(ctx, { scene: 'world' }); ownWorld.visible = false; ctx.worldScene.add(ownWorld); ownCockpit = buildF35(ctx, { scene: 'cockpit' }); ctx.cockpitScene.add(ownCockpit); ctx.ownWorld = ownWorld; ctx.ownCockpit = ownCockpit;
   S.symbology = symbology.create(ctx); S.post = post.create(ctx); S.flight = flight.create(ctx); S.input = input.create(ctx); S.camera = camera.create(ctx); S.director = director.create(ctx); S.audio = audio.create(ctx);
   S.ui.progress(.2, 'Shaping terrain'); await tick(); await S.terrain.bake(); await S.displays.bake?.(); S.ui.progress(.6, 'Forming clouds'); await tick(); await S.clouds.bake();
