@@ -3,11 +3,13 @@
 // - Tens of thousands of high-contrast snow-laden alpine firs generated on CPU around ANY course
 // - Denser in clustered groves on sunlit valley floors, thinning up slopes, NEVER inside the flight corridor
 // - 3 true 3D LODs (near tiered star-whorl spruce ~110 tris, mid 3-tier ~24 tris, far crossed spire card 4 tris)
+// - Closed stands (STANDS below) just outside the corridor in the places the reference video is wooded
 // - Dedicated instanced directional blue shadow pass draped on sunlit snow (preserves MRT oData!)
 import * as THREE from 'three';
 import { COMMON, OUT, PRECISION } from '../../core/glsl.js';
 import { ATMO_GLSL } from '../../world/atmosphere.js';
 import { RUN_HEIGHT_GLSL } from './terrain.js';
+import { KIND } from '../course.js';
 
 const TILE = 192; // 192 m spatial cull tiles (64x64 across 12,288 m)
 const MAX_L0 = 3200;
@@ -19,6 +21,48 @@ const D_L0 = 190;
 const D_L1 = 720;
 const D_L2 = 2600;
 const D_SH = 700;
+
+// Closed fir stands where the reference video has forest edge beside the course:
+// [section name, m after its start, side (+1 right), from, to (m beyond the corridor edge), half length m]
+// Steep ground thins them out again, so a depth that runs into a wall simply stops at its foot.
+export const STANDS = [
+  // right side of the valley, and a thinner edge on the left
+  ['Valley Road', 520, 1, 0, 130, 170], ['Valley Road', 930, 1, 0, 120, 160], ['Valley Road', 1330, 1, 0, 120, 160],
+  ['Valley Road', 640, -1, 4, 70, 130], ['Valley Road', 1180, -1, 4, 80, 140],
+  // the station climb, both sides until the cliff takes the right
+  ['Station Climb', 260, -1, 8, 120, 140], ['Station Climb', 660, -1, 6, 130, 150], ['Station Climb', 1100, -1, 5, 100, 140],
+  ['Station Climb', 1560, -1, 5, 80, 130], ['Station Climb', 1960, -1, 5, 70, 100],
+  ['Station Climb', 230, 1, 8, 90, 120], ['Station Climb', 650, 1, 6, 100, 120],
+  // the valley floor below gate 5
+  ['Snow Bowl', 250, -1, 14, 170, 140], ['Snow Bowl', 700, -1, 8, 120, 150], ['Snow Bowl', 420, 1, 10, 130, 170], ['Snow Bowl', 920, 1, 6, 140, 130],
+  // the sweeper, deeper on the outside of the turn
+  ['Pine Sweeper', 270, 1, 5, 160, 150], ['Pine Sweeper', 610, 1, 0, 130, 120], ['Pine Sweeper', 130, -1, 8, 100, 110],
+  ['Pine Sweeper', 500, -1, 5, 100, 130], ['Pine Sweeper', 830, -1, 0, 120, 120],
+  // canyon approach: wooded to both walls
+  ['Pine Sweeper', 1180, -1, 0, 120, 180], ['Pine Sweeper', 1330, 1, 0, 130, 170], ['Pine Sweeper', 1630, -1, 0, 120, 180],
+  ['Pine Sweeper', 1790, 1, 0, 120, 160], ['Pine Sweeper', 1980, -1, 0, 100, 90],
+  // the finish and the run past the village
+  ['Village Run', 60, 1, 8, 110, 130], ['Village Run', 420, 1, 5, 150, 170], ['Village Run', 800, 1, 8, 140, 140],
+  ['Village Run', 330, -1, 10, 110, 130], ['Village Run', 730, -1, 8, 150, 150], ['Village Start', 210, 1, 8, 130, 140], ['Village Start', 290, -1, 14, 120, 130],
+];
+
+// The forest on the floor, under and beside the jet: small loose firs with open snow lanes running the way the course goes.
+// [section, m after its start, to m, lat from, lat to (m, + right of the line), fill 0..1]
+export const FLOOR = [
+  ['Valley Road', 0, 1600, 6, 230, 1, 1], ['Valley Road', 0, 1600, -130, 6, 0.6],
+  ['Station Climb', 100, 1000, -130, 140, 0.7], ['Station Climb', 1000, 2150, -130, 90, 0.4],
+  ['Snow Bowl', 120, 1100, -170, 190, 0.85],
+  ['Pine Sweeper', 0, 1000, -150, 160, 0.95],
+  ['Pine Sweeper', 1000, 2120, -130, 130, 0.95], // the canyon approach
+];
+const CORRIDOR_H = 11.8; // inside the flight corridor nothing stands taller (the jet flies about 30 m up)
+
+// Smooth value noise for the ragged outline of a stand
+const hash2 = (i, j) => { const h = Math.imul(i, 374761393) + Math.imul(j, 668265263) | 0; return ((Math.imul(h ^ (h >>> 13), 1274126177) >>> 0) / 4294967296); };
+const noise2 = (x, z) => {
+  const i = Math.floor(x), j = Math.floor(z), u = x - i, v = z - j, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v);
+  return (hash2(i, j) * (1 - a) + hash2(i + 1, j) * a) * (1 - b) + (hash2(i, j + 1) * (1 - a) + hash2(i + 1, j + 1) * a) * b;
+};
 
 // ---- Procedural Alpine Snow-Spruce Geometry Builders ----
 // Encodes crisp snow-on-upper-boughs vs dark charcoal-spruce undersides & inner recesses across EVERY LOD!
@@ -194,7 +238,7 @@ void main() {
 
   float snowScore = snowW * 0.95 + (n.y - 0.42) * 0.56 + (tierStripe - 0.40) * 0.34 + (bNoise - 0.5) * 0.26;
   float snowAmt = smoothstep(0.44, 0.64, snowScore);
-  snowAmt *= 0.48 + 0.62 * fract(seed * 7.13);
+  snowAmt *= (0.48 + 0.62 * fract(seed * 7.13)) * (seed > 2.0 ? 0.34 : 1.0); // seed > 2: a closed-stand tree, dusted only
   snowAmt = clamp(snowAmt, 0.0, 1.0);
 
   vec3 needleCol = mix(vec3(0.004, 0.014, 0.024), vec3(0.012, 0.028, 0.032), fract(seed * 13.7)) * tex;
@@ -277,7 +321,7 @@ void main() {
   float snowW = vInfo.x, hF = vInfo.y, ny = vInfo.z, seed = vInfo.w;
   float tierStripe = fract(hF * 5.5 + seed * 0.4);
   float snowScore = snowW * 0.95 + (ny - 0.42) * 0.56 + (tierStripe - 0.40) * 0.34;
-  float snowAmt = clamp(smoothstep(0.44, 0.64, snowScore) * (0.48 + 0.62 * fract(seed * 7.13)), 0.0, 1.0);
+  float snowAmt = clamp(smoothstep(0.44, 0.64, snowScore) * (0.48 + 0.62 * fract(seed * 7.13)) * (seed > 2.0 ? 0.34 : 1.0), 0.0, 1.0);
 
   vec3 needleCol = mix(vec3(0.004, 0.014, 0.024), vec3(0.012, 0.028, 0.032), fract(seed * 13.7));
   vec3 alb = mix(needleCol, vec3(0.86, 0.89, 0.93), snowAmt);
@@ -351,7 +395,7 @@ void main() {
   if (x > width || y < 0.02 || y > 0.99) discard;
 
   // Stark dark blue-black spruce silhouette with crisp white snow bands resting on top of bough whorls
-  float snowAmt = smoothstep(0.56, 0.78, tier + y * 0.16 - x * 0.24) * (0.45 + 0.60 * fract(vSeed * 7.13));
+  float snowAmt = smoothstep(0.56, 0.78, tier + y * 0.16 - x * 0.24) * (0.45 + 0.60 * fract(vSeed * 7.13)) * (vSeed > 2.0 ? 0.34 : 1.0);
   vec3 needle = mix(vec3(0.005, 0.015, 0.024), vec3(0.013, 0.028, 0.032), fract(vSeed * 13.7));
   vec3 alb = mix(needle, vec3(0.86, 0.89, 0.93), clamp(snowAmt, 0.0, 1.0));
   vec3 col = alb * vLit * vFogMul + vFogAdd;
@@ -434,12 +478,12 @@ void main() {
 }
 `;
 
-export function createForest(ctx, course, heights, terrain) {
+// Where every tree stands (no GPU): tiles of [x, y, z, height, radius, seed]; the first nSh of a tile cast ground shadows.
+// stands = the same six floats per closed-stand tree, for tests/run_forest.mjs.
+export function plantForest(course, heights) {
   const SIZE = heights.SIZE, HALF = SIZE * 0.5, HN = heights.N, HD = heights.data, S = HN / SIZE;
   const cf = heights.courseField;
   const TILES = Math.round(SIZE / TILE); // 64
-  const group = new THREE.Group();
-  group.name = 'runForest';
 
   // Fast inline height + slope check directly on Float32Array (3x faster than calling Vector3 normalAt 1M times!)
   const fastH = (x, z) => {
@@ -519,10 +563,213 @@ export function createForest(ctx, course, heights, terrain) {
     return false;
   };
 
+  // Road and shoulders, the frames of the gates (40 m before and after) and the tunnel mouths stay bare
+  const roadPts = [];
+  for (const lm of course.landmarks || []) {
+    if (lm.type !== 'road' || !(lm.path?.length >= 2)) continue;
+    for (let pi = 0; pi < lm.path.length - 1; pi++) {
+      const [s0, l0] = lm.path[pi], [s1, l1] = lm.path[pi + 1];
+      const steps = Math.max(1, Math.ceil(Math.abs(course.delta(s0, s1)) / 8));
+      let px, pz;
+      for (let k = 0; k <= steps; k++) {
+        const u = k / steps, lat = l0 + (l1 - l0) * u;
+        course.at(course.wrap(s0 + course.delta(s0, s1) * u), fTmp);
+        const x = fTmp.pos.x + fTmp.right.x * lat, z = fTmp.pos.z + fTmp.right.z * lat;
+        if (k) roadPts.push([px, pz, x - px, z - pz, (lm.size?.[0] || 14) * 0.5 + 5.5]);
+        px = x; pz = z;
+      }
+    }
+  }
+  const frames = (course.gates || []).map(g => {
+    course.at(g.s, fTmp);
+    return { x: fTmp.pos.x + fTmp.right.x * (g.lat || 0), z: fTmp.pos.z + fTmp.right.z * (g.lat || 0),
+      rx: fTmp.right.x, rz: fTmp.right.z, halfW: g.halfW };
+  });
+  const mouths = (course.landmarks || []).filter(m => m.type === 'portal').map(m => [m.pos.x, m.pos.z]);
+  const barred = (x, z, R) => {
+    for (const [ax, az, ex, ez, w] of roadPts) {
+      if (Math.abs(x - ax) > 90 || Math.abs(z - az) > 90) continue;
+      const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)));
+      if (Math.hypot(x - ax - ex * t, z - az - ez * t) < w + R) return true;
+    }
+    for (const g of frames) {
+      const dx = x - g.x, dz = z - g.z, across = dx * g.rx + dz * g.rz, along = dz * g.rx - dx * g.rz;
+      if (Math.abs(along) < 48 + R && Math.abs(across) < g.halfW + 3 + R) return true;
+    }
+    for (const [mx, mz] of mouths) if ((x - mx) ** 2 + (z - mz) ** 2 < (80 + R) ** 2) return true;
+    return false;
+  };
+
+  // The last word on every tree, against ALL stretches of the lap near it, not only the nearest: none in the corridor of the
+  // lake, canyon or tunnel or on the ice, and nothing over CORRIDOR_H inside an open or forest corridor.
+  // Returns the height the tree may have, 0 for none. Stretches are 16 m chords, listed in 64 m cells.
+  const near = new Map();
+  const { pos: lp, halfW: lw, floor: lf, kind: lk } = course.samples, STEP = 4;
+  for (let i = 0; i < course.n; i += STEP) {
+    const j = (i + STEP) % course.n;
+    const kind = lk[i] >= KIND.lake ? lk[i] : lk[j] >= KIND.lake ? lk[j] : KIND.open;
+    const reach = Math.max(lw[i], lw[j]) + (kind === KIND.lake ? 200 : 20);
+    const mx = (lp[i * 3] + lp[j * 3]) * 0.5, mz = (lp[i * 3 + 2] + lp[j * 3 + 2]) * 0.5;
+    const seg = [lp[i * 3], lp[i * 3 + 2], lp[j * 3] - lp[i * 3], lp[j * 3 + 2] - lp[i * 3 + 2], lw[i], lw[j] - lw[i], kind, lf[i]];
+    for (let a = Math.floor((mx - reach) / 64); a <= Math.floor((mx + reach) / 64); a++) {
+      for (let b = Math.floor((mz - reach) / 64); b <= Math.floor((mz + reach) / 64); b++) {
+        const key = a * 4096 + b, list = near.get(key);
+        if (list) list.push(seg); else near.set(key, [seg]);
+      }
+    }
+  }
+  const allowed = (x, y, z, H, R) => {
+    let h = H;
+    for (const [ax, az, ex, ez, w, dw, kind, floor] of near.get(Math.floor(x / 64) * 4096 + Math.floor(z / 64)) || []) {
+      const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)));
+      const dx = x - ax - ex * t, dz = z - az - ez * t, edge = w + dw * t + R + 1;
+      const d2 = dx * dx + dz * dz;
+      if (kind === KIND.lake && y < floor + 1.5 && d2 < (edge + 175) ** 2) return 0;
+      if (d2 >= edge * edge) continue;
+      if (kind >= KIND.lake) return 0;
+      h = Math.min(H, CORRIDOR_H);
+    }
+    return h;
+  };
+
   // True alpine timberline: on courses with large 500+ m elevation swings (map.md Sec 4.3),
   // keep high alpine summits/ridges treeless above snow line while keeping explicit forest segments lush!
   const elevSpan = Math.max(0, (cf.maxFloor ?? 300) - (cf.minFloor ?? 300));
   const timberline = (cf.minFloor ?? 300) + (elevSpan > 90 ? Math.max(240, elevSpan * 0.58) : 290);
+
+  // ---- closed stands. Own random stream, so the scattered trees around them stay where they were.
+  const standBy = new Map(), standAll = [], floorAll = [];
+  {
+    let sseed = 5551;
+    const sr = () => (sseed = (sseed * 16807) % 2147483647) / 2147483647;
+    const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    const GAP = 5.0, taken = new Map(); // closest two trunks stand, m
+    const crowded = (x, z) => {
+      const ci = Math.floor(x / GAP), cj = Math.floor(z / GAP);
+      for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) {
+        const l = taken.get(i * 65536 + j);
+        if (l) for (let k = 0; k < l.length; k += 2) if ((l[k] - x) ** 2 + (l[k + 1] - z) ** 2 < GAP * GAP) return true;
+      }
+      return false;
+    };
+    const take = (x, z) => { const key = Math.floor(x / GAP) * 65536 + Math.floor(z / GAP); let l = taken.get(key); if (!l) taken.set(key, l = []); l.push(x, z); };
+    const cliffs = (course.landmarks || []).filter(m => m.type === 'cliff');
+    const gates = course.gates || [];
+    const boulders = heights.boulders || [];
+    const f = course.frame();
+    // gap to the corridor edge over the whole stretch around the last refineCourse hit (bends and funnels make the nearest
+    // sample's lateral not enough)
+    const { pos: sp, halfW: sw } = course.samples;
+    const gapToCorridor = (x, z) => {
+      let gap = 1e9;
+      for (let k = -60; k <= 60; k++) {
+        const i = (ref.i + k + course.n) % course.n, d = Math.hypot(x - sp[i * 3], z - sp[i * 3 + 2]) - sw[i];
+        if (d < gap) gap = d;
+      }
+      return gap;
+    };
+
+    for (const [name, off, side, v0, v1, half] of STANDS) {
+      const sec = course.sections?.find(q => q.name === name);
+      if (!sec) continue;
+      const sc = sec.s0 + off, vc = (v0 + v1) * 0.5, deep = (v1 - v0) * 0.5;
+      const tries = Math.round(half * deep * 4 * 2.6 / 24); // the outline and its fringe reach past the box
+      for (let t = 0; t < tries; t++) {
+        const u = (sr() * 2 - 1) * 1.6, w = (sr() * 2 - 1) * 1.6;
+        const pick = sr(), h1 = sr(), h2 = sr(), h3 = sr(), h4 = sr();
+        course.at(course.wrap(sc + u * half), f);
+        const lat = side * (f.halfW + vc + w * deep);
+        const x = f.pos.x + f.right.x * lat, z = f.pos.z + f.right.z * lat;
+        if (Math.abs(x) > HALF - 40 || Math.abs(z) > HALF - 40) continue;
+
+        // ragged outline: core of tall firs, a fringe of smaller ones, a few loose ones outside
+        const r = Math.hypot(u, w) * (1 + 0.75 * (noise2(x / 52, z / 52) - 0.5) + 0.40 * (noise2(x / 19, z / 19) - 0.5));
+        let H, keep, core = false;
+        if (r < 0.90) { keep = noise2(x / 27 + 9.1, z / 27 + 3.7) < 0.24 ? 0.35 : 1; H = 13.5 + h1 * 8.5 + (h2 > 0.88 ? 4 : 0); core = true; }
+        else if (r < 1.16) { keep = 0.55; H = 7.5 + h1 * 7; }
+        else if (r < 1.60) { keep = 0.05; H = 5 + h1 * 9; }
+        else continue;
+        if (pick > keep || crowded(x, z)) continue;
+
+        const y = fastH(x, z);
+        const slope = 1 - fastSlopeNy(x, z); // the ground turns to bare rock around 44 degrees: firs thin out from 39 and stop at 50
+        if (h3 < sm(0.22, 0.35, slope) || Math.hypot(fastH(x + 4, z) - fastH(x - 4, z), fastH(x, z + 4) - fastH(x, z - 4)) > 9.4) continue;
+
+        const ci = Math.max(0, Math.min(cf.N - 1, Math.floor((x + HALF) / cf.cell)));
+        const cj = Math.max(0, Math.min(cf.N - 1, Math.floor((z + HALF) / cf.cell)));
+        const near = cf.idx[cj * cf.N + ci];
+        heights.refineCourse(near, x, z, ref);
+        const R = H * (0.23 + h4 * 0.045);
+        const clear = gapToCorridor(x, z);
+        if (ref.kind === 3 || ref.kind === 4) continue; // never in or above the canyon or the tunnel
+        if (clear < R + 3) continue;                    // the whole crown stays outside the flight corridor
+        const elev = y - ref.floor;
+        if (elev < -90 || h3 > 1 - sm(120, 210, elev)) continue;
+        if (barred(x, z, R) || (keepOut.length && inKeepOut(x, z))) continue;
+        if (gates.some(g => Math.abs(course.delta(g.s, ref.s)) < 70 && ref.absLat < g.halfW + 14 + R)) continue;
+        if (cliffs.some(c => (ref.lat < 0 ? -1 : 1) === c.side && course.delta(c.s0, ref.s) > -30 && course.delta(ref.s, c.s1) > -30
+          && clear > c.offset - R - 4 && clear < c.offset + c.size[0] + 10)) continue;
+        if (boulders.some(b => (b.x - x) ** 2 + (b.z - z) ** 2 < (b.r + R * 0.6) ** 2)) continue;
+
+        if (allowed(x, y, z, H, R) !== H) continue;
+        take(x, z);
+        const sink = 0.55 + Math.min(2.2, 0.45 * R * Math.sqrt(Math.max(0, 1 / (1 - slope) ** 2 - 1)));
+        // seeds whose fract(seed * 7.13) is small carry little snow, and above 2 the shaders thin it again: the stands read dark
+        const tseed = (21 + Math.floor(h2 * 7) + h4 * 0.38) / 7.13;
+        const tree = [x, y - sink, z, H, R, tseed];
+        const key = Math.floor((z + HALF) / TILE) * TILES + Math.floor((x + HALF) / TILE);
+        let tl = standBy.get(key);
+        if (!tl) standBy.set(key, tl = { rim: [], core: [] });
+        (core ? tl.core : tl.rim).push(tree);
+        standAll.push(tree);
+      }
+    }
+
+    for (const [name, from, to, lat0, lat1, fill, thick] of FLOOR) {
+      const sec = course.sections?.find(q => q.name === name);
+      if (!sec) continue;
+      const tries = Math.round((to - from) * (lat1 - lat0) / (thick ? 24 : 36));
+      for (let t = 0; t < tries; t++) {
+        const along = from + sr() * (to - from), lat = lat0 + sr() * (lat1 - lat0);
+        const pick = sr(), h1 = sr(), h2 = sr(), h3 = sr(), h4 = sr();
+        const at = course.wrap(sec.s0 + along);
+        course.at(at, f);
+        const x = f.pos.x + f.right.x * lat, z = f.pos.z + f.right.z * lat;
+        if (Math.abs(x) > HALF - 40 || Math.abs(z) > HALF - 40) continue;
+        // lanes of open snow lie along the course; inside what is left the trees come in loose groups
+        if (noise2(at / 170 + 11.3, lat / 34 + 5.1) < (thick ? 0.27 : 0.36)) continue;
+        if (pick > fill * (noise2(x / 31 + 2.7, z / 31 + 8.3) < (thick ? 0.28 : 0.36) ? 0.18 : 0.92) || crowded(x, z)) continue;
+
+        const y = fastH(x, z);
+        const slope = 1 - fastSlopeNy(x, z);
+        if (h3 < sm(0.17, 0.33, slope) || Math.hypot(fastH(x + 4, z) - fastH(x - 4, z), fastH(x, z + 4) - fastH(x, z - 4)) > 9.4) continue;
+        const ci = Math.max(0, Math.min(cf.N - 1, Math.floor((x + HALF) / cf.cell)));
+        const cj = Math.max(0, Math.min(cf.N - 1, Math.floor((z + HALF) / cf.cell)));
+        heights.refineCourse(cf.idx[cj * cf.N + ci], x, z, ref);
+        if (ref.kind > 1) continue; // never on the lake, never in the canyon or the tunnel
+        const elev = y - ref.floor;
+        if (elev < -90 || h3 > 1 - sm(120, 210, elev)) continue;
+        const inside = gapToCorridor(x, z) < 9;
+        const want = inside ? Math.min(CORRIDOR_H, 6.2 + h1 * 5.6) : 9 + h1 * 9 + (h2 > 0.9 ? 3 : 0);
+        const H = allowed(x, y, z, want, want * (0.235 + h4 * 0.06));
+        if (!H) continue;
+        const R = H * (0.235 + h4 * 0.06);
+        if (barred(x, z, R) || (keepOut.length && inKeepOut(x, z))) continue;
+        if (cliffs.some(c => (ref.lat < 0 ? -1 : 1) === c.side && course.delta(c.s0, ref.s) > -30 && course.delta(ref.s, c.s1) > -30
+          && ref.absLat - ref.halfW > c.offset - R - 4 && ref.absLat - ref.halfW < c.offset + c.size[0] + 10)) continue;
+        if (boulders.some(b => (b.x - x) ** 2 + (b.z - z) ** 2 < (b.r + R * 0.6) ** 2)) continue;
+
+        take(x, z);
+        const sink = 0.55 + Math.min(2.2, 0.45 * R * Math.sqrt(Math.max(0, 1 / (1 - slope) ** 2 - 1)));
+        const tree = [x, y - sink, z, H, R, (21 + Math.floor(h2 * 7) + h4 * 0.38) / 7.13];
+        const key = Math.floor((z + HALF) / TILE) * TILES + Math.floor((x + HALF) / TILE);
+        let tl = standBy.get(key);
+        if (!tl) standBy.set(key, tl = { rim: [], core: [] });
+        tl.rim.push(tree);
+        floorAll.push(tree);
+      }
+    }
+  }
 
   for (let tj = 0; tj < TILES; tj++) {
     const tz0 = -HALF + tj * TILE;
@@ -533,6 +780,7 @@ export function createForest(ctx, course, heights, terrain) {
       const cjC = Math.max(0, Math.min(cf.N - 1, Math.floor((tcz + HALF) / cf.cell)));
       const distC = cf.dist[cjC * cf.N + ciC];
       if (distC > 3400) continue;
+      const stand = standBy.get(tj * TILES + ti);
 
       tmpX.length = tmpY.length = tmpZ.length = tmpH.length = tmpR.length = tmpS.length = 0;
       let minY = 1e9, maxY = -1e9;
@@ -607,13 +855,25 @@ export function createForest(ctx, course, heights, terrain) {
           const H = inCorridor
             ? Math.min(11.8, (6.4 + rnd() * 5.4) * (0.78 + 0.22 * altFade))
             : (11.5 + rnd() * rnd() * 14.5) * stunt;
-          const R = H * (0.18 + rnd() * 0.055);
+          let R = H * (0.18 + rnd() * 0.055);
+          const tone = rnd(), may = barred(x, z, R) ? 0 : allowed(x, y, z, H, R);
+          if (!may) continue;
+          R *= may / H;
           tmpX.push(x); tmpY.push(y - 0.55); tmpZ.push(z);
-          tmpH.push(H); tmpR.push(R); tmpS.push(rnd());
+          tmpH.push(may); tmpR.push(R); tmpS.push(tone);
           if (y < minY) minY = y;
-          if (y + H > maxY) maxY = y + H;
+          if (y + may > maxY) maxY = y + may;
         }
       }
+
+      const add = t => {
+        tmpX.push(t[0]); tmpY.push(t[1]); tmpZ.push(t[2]); tmpH.push(t[3]); tmpR.push(t[4]); tmpS.push(t[5]);
+        if (t[1] < minY) minY = t[1];
+        if (t[1] + t[3] > maxY) maxY = t[1] + t[3];
+      };
+      stand?.rim.forEach(add);
+      const nSh = tmpX.length; // trees deep inside a stand cast no shadow of their own: it would only be overdraw
+      stand?.core.forEach(add);
 
       const nT = tmpX.length;
       if (nT > 0) {
@@ -624,6 +884,7 @@ export function createForest(ctx, course, heights, terrain) {
           arr[o + 3] = tmpH[i]; arr[o + 4] = tmpR[i]; arr[o + 5] = tmpS[i];
         }
         tiles.push({
+          nSh,
           x0: tx0, z0: tz0, x1: tx0 + TILE, z1: tz0 + TILE,
           y0: minY - 2, y1: maxY + 2,
           cx: tcx, cy: (minY + maxY) * 0.5, cz: tcz,
@@ -634,6 +895,15 @@ export function createForest(ctx, course, heights, terrain) {
       }
     }
   }
+
+  return { tiles, total: totalTrees, stands: standAll, floor: floorAll };
+}
+
+export function createForest(ctx, course, heights, terrain, sky) {
+  sky?.useHeights?.(heights); // sky.js needs the ground to know when the sun is hidden
+  const { tiles, total: totalTrees } = plantForest(course, heights);
+  const group = new THREE.Group();
+  group.name = 'runForest';
 
   const dummy1 = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); dummy1.needsUpdate = true;
   const dummyH = new THREE.DataTexture(new Float32Array([300]), 1, 1, THREE.RedFormat, THREE.FloatType); dummyH.needsUpdate = true;
@@ -767,7 +1037,7 @@ export function createForest(ctx, course, heights, terrain) {
         for (let i = 0; i < nT; i++) {
           const o = i * 6;
           pushInst(poolL1, arr, o);
-          if (tileDist < rSh - 140) pushInst(poolSh, arr, o);
+          if (i < tl.nSh && tileDist < rSh - 140) pushInst(poolSh, arr, o);
         }
       } else {
         for (let i = 0; i < nT; i++) {
@@ -776,10 +1046,10 @@ export function createForest(ctx, course, heights, terrain) {
           const d2 = ex * ex + ey * ey + ez * ez;
           if (d2 < r0sq) {
             pushInst(poolL0, arr, o);
-            pushInst(poolSh, arr, o);
+            if (i < tl.nSh) pushInst(poolSh, arr, o);
           } else if (d2 < r1sq) {
             pushInst(poolL1, arr, o);
-            if (d2 < rShSq) pushInst(poolSh, arr, o);
+            if (i < tl.nSh && d2 < rShSq) pushInst(poolSh, arr, o);
           } else if (d2 < r2sq) {
             pushInst(poolL2, arr, o);
           }
@@ -797,5 +1067,5 @@ export function createForest(ctx, course, heights, terrain) {
     }
   }
 
-  return { group, update, count: totalTrees };
+  return { group, update, count: totalTrees, pools: [poolL0, poolL1, poolL2, poolSh] };
 }

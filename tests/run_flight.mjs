@@ -339,7 +339,7 @@ function fuzzCourse(label, course) {
   flight.reset(0, 0, 520, 26);
   let seed = 1337;
   const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-  const probe = collider.track(), out = collider.result();
+  const probe = collider.track(), out = collider.result(); probe.open = true;
 
   for (let i = 0; i < 10000; i++) {
     if (i % 18 === 0) {
@@ -356,7 +356,7 @@ function fuzzCourse(label, course) {
     if (!ctx.ac.crashed) {
       probe.i = -1; probe.moved = false;
       collider.query(probe, p, out);
-      if (out.hit && out.depth > 3.5) { escaped = true; break; }
+      if ((out.hit && out.depth > 3.5) || out.off > 170) { escaped = true; break; }
       if (out.up < -2.5) { escaped = true; break; }
       if (flight.state.scraping) { scrapes++; maxBuffet = Math.max(maxBuffet, ctx.ac.buffet); }
     }
@@ -426,7 +426,18 @@ fuzzCourse('varied +-200m course', variedCourse);
     lo >= VMIN - 0.5 && hi <= VMAX + 33, `${lo.toFixed(0)}..${hi.toFixed(0)} m/s`);
 }
 
-// 4b. Beginner keyboard-like bot (pure on/off keys -1/0/+1, 200 ms reaction delay, assist=0.5) finishes a lap!
+// 4a. Nobody at the controls: the jet flies straight and level where it points and is never carried round the course
+for (const s0 of [0, 2000, 4000, 6500, 9000, 12000, 15000, 18000]) {
+  const ctx = makeCtx(), g = realCourse.frame();
+  const collider = createCollider(realCourse, { heightAt: () => { realCourse.at(flight?.state?.s || 0, g); return g.floor; } });
+  var flight = createFlight(ctx, realCourse, collider);
+  let end = '', t = 0, turned = 0; ctx.on('run:crash', () => { end = 'crash'; }); ctx.on('run:off', () => { end = 'off course'; });
+  flight.reset(s0, 0, VCRUISE, 30); flight.update(1 / 60); const h0 = ctx.ac.heading;
+  for (; t < 12 && !end; t += 1 / 60) { flight.update(1 / 60); if (!end && !flight.state.scraping) turned = Math.max(turned, Math.abs(wrapA(ctx.ac.heading - h0)) / D); }
+  check(`hands off from ${s0} m: nothing steers`, end && t < 6 && turned < 35, `${end} after ${t.toFixed(1)} s, turned ${turned.toFixed(1)} deg (only by touching rock)`);
+}
+
+// 4b. Beginner keyboard-like bot (pure on/off keys -1/0/+1, 200 ms reaction delay) finishes a lap!
 {
   const ctx = makeCtx();
   const g = realCourse.frame(), f1 = realCourse.frame(), f2 = realCourse.frame();
@@ -434,7 +445,6 @@ fuzzCourse('varied +-200m course', variedCourse);
     heightAt: () => { realCourse.at(flight?.state?.s || 0, g); return g.floor; },
   });
   var flight = createFlight(ctx, realCourse, collider);
-  flight.assist = 0.5;
   flight.reset(0, 0, VCRUISE, 30);
 
   // Delayed decision queue (200 ms reaction latency = 12 frames at 60 Hz) + keyboard ramp from input.js

@@ -62,7 +62,7 @@ export function createCamera(ctx, course, collider) {
   const qOrbit = new THREE.Quaternion();
   const eul = new THREE.Euler(0, 0, 0, 'YXZ');
 
-  const track = collider.track();
+  const track = collider.track(); track.open = true; // it follows the jet over the edge of the course
   const out = collider.result();
 
   let cold = true;

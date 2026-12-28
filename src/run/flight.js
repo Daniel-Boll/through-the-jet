@@ -1,9 +1,9 @@
 // Arcade jet-racing flight model (owner: WP6).
 // 120 Hz fixed step, interpolated render state, zero per-frame allocations.
 // Leading aim point with fly-by-wire auto-bank/pull, manual roll override (knife-edge & inverted),
-// full thrust by default with airbrake, light ground/edge assist, multi-probe scrape and 1 s crash/respawn.
-// createFlight(ctx, course, collider) -> { update(dt), reset(s, lat, speed?, up?), assist, state }
-//   state: { s, lat, boost, scraping, side, aim, fpm, aimDir, velDir, accel, braking, lookBack, inverted, bank, turnRate, assist }
+// full thrust by default with airbrake, no steering help, multi-probe scrape and 1 s crash/respawn.
+// createFlight(ctx, course, collider) -> { update(dt), reset(s, lat, speed?, up?), state }
+//   state: { s, lat, boost, scraping, side, aim, fpm, aimDir, velDir, accel, braking, lookBack, inverted, bank, turnRate }
 import * as THREE from 'three';
 import { CG, deriveState } from '../sim/flight.js';
 
@@ -37,10 +37,9 @@ const TAU_TURN = 0.03;            // s the turn builds up and eases out
 const BANK_W = 11;                // rad/s critically damped bank spring (~0.4 s to settle)
 const BARREL_RATE = 430 * D;      // rad/s peak of a barrel roll (~1.1 s for the whole roll)
 const BARREL_R = 4.5;             // m radius of its corkscrew
-const HELP_AHEAD = 0.5;           // s ahead that the steering help looks
-const HELP_LOW = 18;              // m over the floor it settles at when lower
-const HELP_GAIN = 1.0, HELP_X = 0.5, HELP_Y = 0.9; // its strength: half of the bends, nearly all of the ground
-const EASE = 0.6, EASE_FROM = 1.1; // how hard the throttle eases off for a bend, and from how much over its pace
+const OFF_TIME = 1.5, OFF_FAR = 150; // s and m beyond the edge of the course before the jet is put back on it
+const GRIND = 0.6;                // s along rock or ground without steering away from it that wrecks the jet
+const DEEP = 6;                   // m inside a wall that only a jet coming in from beside the course can be
 const TAP = 0.22;                 // s a shorter press of roll is a barrel roll, a longer one rolls by hand
 const MAX_LAT_G = 440.0;          // m/s^2 arcade lateral limit: 42 deg/s left at 600 m/s
 const MAX_ROLL_RATE = 340.0 * D;  // rad/s peak roll rate (feel.md: 300..375 deg/s)
@@ -86,7 +85,6 @@ export function createFlight(ctx, course, collider) {
     inverted: false,
     bank: 0,
     turnRate: 0,
-    assist: 0.5,
     rolling: 0,                       // 1 during a barrel roll
     swing: new THREE.Vector3(),       // m, how far its corkscrew has carried the jet: the camera stays on the line
   };
@@ -119,10 +117,10 @@ export function createFlight(ctx, course, collider) {
   let aoa = 0, beta = 0;
   let aimLeadX = 0, aimLeadY = 0;
   let brakeS = 0, boostS = 1, longAccel = 0, turnMag = 0;
-  let acc = 0, dead = 0, scrapeT = 0, scrapeSide = 0;
+  let acc = 0, dead = 0, scrapeT = 0, scrapeSide = 0, offT = 0, grindT = 0, freeing = false;
   let lastSx = 0, lastSy = 0, lastRollIn = 0;
   let bodyPitchRate = 0, bodyYawRate = 0;
-  let pressT = 0, pressDir = 0, rolled = 0, barrelTo = 0, barrelDir = 0, corkX = 0, corkY = 0, corkFrom = 0, ease = 0;
+  let pressT = 0, pressDir = 0, rolled = 0, barrelTo = 0, barrelDir = 0, corkX = 0, corkY = 0, corkFrom = 0;
   const omS = new THREE.Vector3(), swing = new THREE.Vector3(), swing0 = new THREE.Vector3();
 
   function forget() {
@@ -156,7 +154,6 @@ export function createFlight(ctx, course, collider) {
     Q.setFromRotationMatrix(m4);
   }
 
-  const frameAt = s => { course.at(s, frame); return frame; };
 
   function eyeFromCG(cgPos, quat, dst) {
     cgW.copy(CG).applyQuaternion(quat);
@@ -182,10 +179,10 @@ export function createFlight(ctx, course, collider) {
     aoa = 0; beta = 0;
     aimLeadX = 0; aimLeadY = 0;
     brakeS = 0; boostS = 1; longAccel = 0; turnMag = 0;
-    acc = 0; dead = 0; scrapeT = 0; scrapeSide = 0;
+    acc = 0; dead = 0; scrapeT = 0; scrapeSide = 0; offT = 0; grindT = 0;
     lastSx = lastSy = lastRollIn = 0;
     bodyPitchRate = bodyYawRate = 0;
-    pressT = pressDir = rolled = barrelTo = barrelDir = corkX = corkY = ease = 0; state.rolling = 0; omS.set(0, 0, 0); swing.set(0, 0, 0); swing0.set(0, 0, 0);
+    pressT = pressDir = rolled = barrelTo = barrelDir = corkX = corkY = 0; state.rolling = 0; omS.set(0, 0, 0); swing.set(0, 0, 0); swing0.set(0, 0, 0);
 
     buildAttitude();
     cgW.copy(CG).applyQuaternion(Q);
@@ -252,53 +249,27 @@ export function createFlight(ctx, course, collider) {
     state.boost = boostS;
     state.braking = brakeS;
 
-    // Query course state at current pilot eye for light assist
+    // Query course state at current pilot eye
     eyeFromCG(P, Q, eyeP);
     collider.query(centre, eyeP, out);
     state.s = out.s;
     state.lat = out.lat;
 
-    // 2. Build leading aim direction (aimDir) from stick + light ground/edge assist
+    // The edges of the course are open: the jet goes where it is pointed, and too far out it is put back on the line
+    offT = out.off > 0 ? offT + h : 0;
+    if (flying && (offT > OFF_TIME || out.off > OFF_FAR)) { ctx.emit('run:off'); respawn(); return; }
+    const open = flying || offT > 0;
+    centre.open = open; for (let i = 0; i < tracks.length; i++) tracks[i].open = open;
+
+    // 2. Build leading aim direction (aimDir) from the stick
     const hdgV = Math.atan2(Vdir.x, -Vdir.z);
     const gamV = Math.asin(clamp(Vdir.y, -1, 1));
     let targetLeadX = sx * MAX_LEAD_X;
     let targetLeadY;
 
     if (flying) {
-      // Help that knows the course: hands off, the jet keeps its height over the ground and takes part of each bend.
-      // Steering takes over: the help fades with the stick, and never holds the jet back from where the player points it.
-      const help = Math.min(1, 2 * clamp(state.assist, 0, 1)), far = speed * HELP_AHEAD;
-      const upNow = clamp(eyeP.y - frameAt(state.s).floor, HELP_LOW, Math.max(HELP_LOW, (frame.ceil - frame.floor) * 0.55));
-      course.at(state.s + far, frame);
-      const latTo = clamp(state.lat, -0.55 * frame.halfW, 0.55 * frame.halfW), tx = frame.pos.x + frame.right.x * latTo - eyeP.x, tz = frame.pos.z + frame.right.z * latTo - eyeP.z;
-      const toX = clamp(wrapA(Math.atan2(tx, -tz) - hdgV) * HELP_GAIN, -MAX_LEAD_X, MAX_LEAD_X);
-      targetLeadX += toX * help * HELP_X * (toX * sx < 0 ? 1 - Math.min(1, Math.abs(sx) * 1.5) : 1 - 0.5 * Math.abs(sx));
-      const gamTo = clamp(Math.atan2(frame.floor + upNow - eyeP.y, Math.hypot(tx, tz)), -MAX_PITCH, MAX_PITCH);
-      const gamTarget = clamp(sy * MAX_PITCH + gamTo * help * HELP_Y * (1 - 0.6 * Math.abs(sy)), -PITCH_LIMIT, PITCH_LIMIT);
-      targetLeadY = clamp(gamTarget - gamV, -MAX_LEAD_Y, MAX_LEAD_Y);
-
-      const assist = clamp(state.assist, 0, 1);
-      if (assist > 0) {
-        const steerMag = Math.min(1, Math.hypot(sx, sy));
-        const quiet = 1 - Math.min(1, steerMag * 1.4);
-
-        // Soft ground avoidance (only when descending low and not intentionally diving hard)
-        if (out.up < 16 && Vdir.y < -0.02 && sy > -0.3) {
-          const gW = assist * smoothstep(16, 4, out.up) * (1 - clamp(-sy / 0.3, 0, 1));
-          const needed = Math.max(0, 0.06 - gamV);
-          targetLeadY = Math.max(targetLeadY, Math.min(MAX_LEAD_Y, needed * gW + 0.08 * gW));
-        }
-
-        // Soft open-edge / ceiling band push (collider.out.soft is 0 inside tunnel & canyon walls)
-        if (out.soft > 0.001) {
-          buildPathBasis(Vdir, pathR, pathU);
-          const pushH = out.push.dot(pathR);
-          const pushV = out.push.y;
-          const wEdge = assist * out.soft * (0.22 + 0.78 * quiet);
-          targetLeadX += pushH * 0.18 * wEdge;
-          if (pushV < 0 && sy < 0.3) targetLeadY += pushV * 0.16 * wEdge;
-        }
-      }
+      // The stick alone steers: hands off, the jet flies straight and level wherever it points.
+      targetLeadY = clamp(sy * MAX_PITCH - gamV, -MAX_LEAD_Y, MAX_LEAD_Y);
     } else {
       // Non-playing (post-finish / menu attract): fly calmly along centerline
       course.at(state.s + speed * 0.35, frame);
@@ -367,16 +338,7 @@ export function createFlight(ctx, course, collider) {
     const dragFrac = Math.pow(vRatio, DRAG_EXP);
     const aThrustNet = A_THRUST * (1 - dragFrac) - CLIMB_LAPSE * Math.max(0, sinGam);
     const aBrakeNet = -A_BRAKE - 0.12 * A_THRUST * Math.max(0, dragFrac - 0.5);
-    // The throttle eases off by itself ahead of a bend taken much too fast; the brake still slows harder and turns tighter
-    let easeTo = 0;
-    const pace = course.samples?.speed;
-    if (flying && pace) {
-      let v = 1e9;
-      for (let d = 60; d <= 420; d += 60) v = Math.min(v, pace[((course.wrap(state.s + d) / course.DS) | 0) % course.n]);
-      easeTo = EASE * Math.min(1, 2 * clamp(state.assist, 0, 1)) * clamp((speed / v - EASE_FROM) / 0.16, 0, 1);
-    }
-    ease += (easeTo - ease) * (1 - Math.exp(-h / 0.15));
-    const aProp = aThrustNet + (aBrakeNet - aThrustNet) * Math.max(brakeS, ease);
+    const aProp = aThrustNet + (aBrakeNet - aThrustNet) * brakeS;
     const aGrav = -G_EFF * sinGam;
     const turnLoad = clamp(turnMag / MAX_TURN_RATE, 0, 1.0);
     const aTurn = -TURN_DRAG * turnLoad * turnLoad;
@@ -401,7 +363,7 @@ export function createFlight(ctx, course, collider) {
       }
       pressDir = 0;
     }
-    const wings = clamp(Math.atan(aimLeadX * 9.5) * 1.12, -AUTO_BANK_MAX, AUTO_BANK_MAX);
+    const wings = clamp(Math.atan(aimLeadX * 17) * 1.12, -AUTO_BANK_MAX, AUTO_BANK_MAX);
     if (pressing && !barrelDir) {
       rollRate += (rollIn * MAX_ROLL_RATE - rollRate) * (1 - Math.exp(-h / TAU_ROLL));
       manualHold = pressT > TAP ? 1.8 : 0;
@@ -480,7 +442,7 @@ export function createFlight(ctx, course, collider) {
       const isSolid = out.what === 'portal' || out.what === 'arch' || out.what === 'spire' || out.what === 'rock' || out.what === 'post' || out.what === 'obstacle';
       const isSoftWall = out.what === 'edge' || out.what === 'ceil';
       if (!isSoftWall) {
-        if ((isSolid && (vnInto > 0.36 || out.depth > 2.6)) || (!isSolid && vnInto > 0.50)) {
+        if ((isSolid && (vnInto > 0.36 || out.depth > 2.6)) || (!isSolid && (vnInto > 0.50 || out.depth > DEEP))) {
           crashHit = true;
         }
       }
@@ -501,12 +463,17 @@ export function createFlight(ctx, course, collider) {
       if (vnInto > maxInto) maxInto = vnInto;
       const isSolid = out.what === 'portal' || out.what === 'arch' || out.what === 'spire' || out.what === 'rock' || out.what === 'post' || out.what === 'obstacle';
       const isSoftWall = out.what === 'edge' || out.what === 'ceil';
-      if (!isSoftWall && ((isSolid && (vnInto > 0.36 || out.depth > 2.6)) || (!isSolid && vnInto > 0.50))) {
+      if (!isSoftWall && ((isSolid && (vnInto > 0.36 || out.depth > 2.6)) || (!isSolid && (vnInto > 0.50 || out.depth > DEEP)))) {
         crashHit = true;
       }
     }
 
     scrapeT = Math.max(0, scrapeT - h);
+
+    // Rock and ground forgive a brush, they do not carry the jet: sliding on along them without steering away ends in a crash
+    if (maxDepth > 0) { buildPathBasis(Vdir, pathR, pathU); freeing = lastSx * hitNorm.dot(pathR) + lastSy * hitNorm.dot(pathU) > 0.15; }
+    grindT = scrapeT > 0 && !freeing ? grindT + h : Math.max(0, grindT - h * 0.5);
+    if (maxDepth > 0 && grindT > GRIND) crashHit = true;
 
     if (maxDepth > 0) {
       if (crashHit && flying) {
@@ -612,8 +579,6 @@ export function createFlight(ctx, course, collider) {
   return {
     state,
     reset,
-    get assist() { return state.assist; },
-    set assist(v) { state.assist = clamp(Number(v) || 0, 0, 1); },
     update(dt) {
       if (!(dt > 0)) return;
       acc = Math.min(0.25, acc + dt);

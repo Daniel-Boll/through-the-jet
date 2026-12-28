@@ -3,7 +3,6 @@
 // createTunnel(ctx, course, heights) -> { group, obstacles }
 // Also exports sweep(course, s0, s1, step, count, point), across(f, l, y, v), and mergeGeos(list).
 import * as THREE from 'three';
-import { worldMat } from '../../core/materials.js';
 import { COMMON, OUT, PRECISION } from '../../core/glsl.js';
 import { ATMO_GLSL } from '../../world/atmosphere.js';
 
@@ -101,110 +100,108 @@ function makeTunnelInteriorMat(ctx) {
         vec3 V = normalize(uCamPos - vW);
         vec3 N = normalize(gl_FrontFacing ? vN : -vN);
 
-        // Daylight spill at entry and exit (strong atmospheric light pouring into the last ~110 m)
+        // Daylight spill at entry and exit (clean daylight wash near portals without blowing out road lip)
         float dEntry = max(s, 0.0);
         float dExit = max(segLen - s, 0.0);
-        float dayEntry = exp(-dEntry / 44.0);
-        float dayExit = exp(-dExit / 62.0);
-        float daySpill = clamp(dayEntry + dayExit * 1.35, 0.0, 1.7);
-        float portalRim = exp(-dEntry / 10.0) + exp(-dExit / 14.0) * 1.4;
+        float dayEntry = exp(-dEntry / 38.0);
+        float dayExit = exp(-dExit / 48.0);
+        float daySpill = clamp(dayEntry + dayExit * 1.10, 0.0, 1.35);
+        float portalRim = exp(-dEntry / 10.0) + exp(-dExit / 12.0) * 1.05;
 
         // Periodic ceiling lamp coordinates along s
         float sIn = fract(s / ${LAMP_STEP.toFixed(1)}) * ${LAMP_STEP.toFixed(1)} - ${(LAMP_STEP * 0.5).toFixed(1)};
         float sDistW = max(abs(sIn) - 4.4, 0.0);
-        float sDistR = max(abs(sIn) - 3.1, 0.0);
+        float sDistR = max(abs(sIn) - 3.9, 0.0);
 
         vec3 col = vec3(0.0);
         float heat = 0.44;
-        vec3 skyTint = vec3(0.76, 0.88, 1.05);
+        vec3 skyTint = vec3(0.90, 0.93, 0.97);
         vec3 keyIrr = atmoKeyLight(vW) / PI;
         vec3 ambIrr = atmoAmbient(N);
 
         if (p < 1.5) {
-          // ---- COOL DARK SLATE-GREY POURED-CONCRETE VAULT LINING (matches f0044/f0058!) ----
+          // ---- WARM CONCRETE-GREY VAULT LINING (calibrated to video f0045/f0053: ~77,73,70!) ----
           float archAngle = (p - 0.5) * 4.72;
           float arcM = archAngle * rad;
 
-          // Ultra-faint hairline circumferential ring joints every 16 m + barely-visible staggered seams
+          // Subtle crisp circumferential concrete segment joints every 16 m + fine panel seams
           float ringStep = 16.0;
           float ringId = floor(s / ringStep);
           float ringPos = fract(s / ringStep) * ringStep;
           float ringDist = min(ringPos, ringStep - ringPos);
           float fwS = max(fwidth(s), 0.04);
-          float ringJoint = (1.0 - smoothstep(0.018, 0.062 + fwS * 0.34, ringDist)) * 0.032;
+          float ringJoint = (1.0 - smoothstep(0.025, 0.095 + fwS * 0.36, ringDist)) * 0.11;
 
           float panelStep = 6.4;
           float panelOff = mod(ringId, 2.0) * (panelStep * 0.5);
           float panelPos = fract((arcM + panelOff) / panelStep) * panelStep;
           float panelDist = min(panelPos, panelStep - panelPos);
           float fwA = max(fwidth(arcM), 0.04);
-          float panelJoint = (1.0 - smoothstep(0.018, 0.060 + fwA * 0.30, panelDist)) * 0.016;
+          float panelJoint = (1.0 - smoothstep(0.020, 0.075 + fwA * 0.30, panelDist)) * 0.045;
 
-          // Subtle longitudinal formwork bands & concrete tonal mottling visible all the way down the sidewalls
-          float ringTone = (h11(ringId * 13.7 + 1.3) - 0.5) * 0.016;
+          // Subtle concrete tonal mottling & formwork variation
+          float ringTone = (h11(ringId * 13.7 + 1.3) - 0.5) * 0.032;
           float nLarge = fbm(vec2(s * 0.026, arcM * 0.055), 2);
           float nStreaks = vnoise(vec2(s * 0.014, arcM * 0.24));
-          float ribSubtle = sin(arcM * 0.85) * 0.022;
-          float grime = smoothstep(0.14, 0.0, min(p, 1.0 - p)) * 0.14;
-          float exhaustBand = exp(-pow(archAngle * 1.4, 2.0)) * 0.12;
+          float ribSubtle = sin(arcM * 0.85) * 0.018;
+          float grime = smoothstep(0.14, 0.0, min(p, 1.0 - p)) * 0.10;
+          float exhaustBand = exp(-pow(archAngle * 1.4, 2.0)) * 0.06;
 
-          vec3 conc = vec3(0.074, 0.086, 0.102) * (1.0 + ringTone + ribSubtle + (nLarge - 0.5) * 0.15 + (nStreaks - 0.5) * 0.09);
+          vec3 conc = vec3(0.095, 0.090, 0.085) * (1.0 + ringTone + ribSubtle + (nLarge - 0.5) * 0.14 + (nStreaks - 0.5) * 0.08);
           conc *= (1.0 - grime - exhaustBand);
           conc *= 1.0 - max(ringJoint, panelJoint);
 
-          // Crisp analytical light pools from white side lamps + red crown lamps (cooler darker vault like f0044/f0058!)
+          // Soft, even warm-neutral illumination down the walls (broad pools -> NO harsh dark zebra rings!)
           float dAngleL = abs(archAngle - ${LAMP_ANGLE.toFixed(2)});
           float dAngleR = abs(archAngle + ${LAMP_ANGLE.toFixed(2)});
           float dAngleC = abs(archAngle);
 
-          float wPoolL = exp(-(sDistW * sDistW) * 0.036 - dAngleL * dAngleL * 9.0);
-          float wPoolR = exp(-(sDistW * sDistW) * 0.036 - dAngleR * dAngleR * 9.0);
-          float wSoft = (exp(-(sDistW * sDistW) * 0.007 - dAngleL * dAngleL * 1.25) +
-                         exp(-(sDistW * sDistW) * 0.007 - dAngleR * dAngleR * 1.25)) * 0.12;
-          float rPoolC = exp(-(sDistR * sDistR) * 0.042 - dAngleC * dAngleC * 10.5);
-          float rSoft = exp(-(sDistR * sDistR) * 0.012 - dAngleC * dAngleC * 2.5) * 0.11;
+          float wPoolL = exp(-(sDistW * sDistW) * 0.011 - dAngleL * dAngleL * 5.2);
+          float wPoolR = exp(-(sDistW * sDistW) * 0.011 - dAngleR * dAngleR * 5.2);
+          float wBand  = (exp(-dAngleL * dAngleL * 1.45) + exp(-dAngleR * dAngleR * 1.45)) * 0.25;
+          float wSoft  = (exp(-(sDistW * sDistW) * 0.0035 - dAngleL * dAngleL * 0.95) +
+                          exp(-(sDistW * sDistW) * 0.0035 - dAngleR * dAngleR * 0.95)) * 0.11;
+          float rPoolC = exp(-(sDistR * sDistR) * 0.028 - dAngleC * dAngleC * 12.0);
 
-          // Even, moody cool slate-grey vault down the sidewalls without washed-out white glare on ceiling
-          float wallBounce = 0.88 + 0.12 * smoothstep(0.0, 0.45, min(p, 1.0 - p));
-          vec3 interiorLight = vec3(0.076, 0.088, 0.108) * wallBounce;
-          interiorLight += vec3(0.90, 0.95, 1.02) * ((wPoolL + wPoolR) * 0.34 + wSoft);
-          interiorLight += vec3(1.15, 0.09, 0.05) * (rPoolC * 0.44 + rSoft);
+          float wallBounce = 0.88 + 0.16 * smoothstep(0.0, 0.45, min(p, 1.0 - p));
+          vec3 interiorLight = vec3(0.082, 0.079, 0.076) * wallBounce;
+          interiorLight += vec3(1.01, 0.98, 0.94) * ((wPoolL + wPoolR) * 0.22 + wBand + wSoft);
+          interiorLight += vec3(0.85, 0.05, 0.03) * (rPoolC * 0.06);
 
-          float fres = pow(1.0 - max(dot(N, V), 0.0), 3.2);
-          vec3 spec = vec3(0.80, 0.88, 0.96) * ((wPoolL + wPoolR) * 0.06 + wSoft * 0.025) * (0.25 + 0.75 * fres);
-          spec += vec3(0.95, 0.10, 0.07) * rPoolC * 0.07 * (0.25 + 0.75 * fres);
+          float fres = pow(1.0 - max(dot(N, V), 0.0), 3.4);
+          vec3 spec = vec3(0.95, 0.92, 0.88) * ((wPoolL + wPoolR) * 0.03 + wSoft * 0.015) * (0.25 + 0.75 * fres);
 
-          // Bright daylight wash pouring in from portals
-          vec3 dayLight = (ambIrr * 0.92 + keyIrr * 0.45 + skyTint * 0.62) * daySpill * 0.96;
-          dayLight += skyTint * portalRim * 0.78;
+          // Daylight wash pouring in from portals
+          vec3 dayLight = (ambIrr * 0.58 + keyIrr * 0.26 + skyTint * 0.42) * daySpill * 0.62;
+          dayLight += skyTint * portalRim * 0.36;
 
           col = conc * (interiorLight + dayLight) + spec;
-          heat = 0.42 + (wPoolL + wPoolR) * 0.06;
+          heat = 0.42 + (wPoolL + wPoolR) * 0.05;
         } else if (p < 3.5) {
-          // ---- RAISED COOL-GREY CONCRETE SIDEWALKS / WALKWAY CURBS (matches f0044/f0058!) ----
+          // ---- WARM CONCRETE SIDEWALKS / WALKWAY CURBS (matches f0045/f0053!) ----
           float localU = p - 2.0;
           float jStep = 7.0;
           float jPos = fract(s / jStep) * jStep;
           float jDist = min(jPos, jStep - jPos);
-          float joint = (1.0 - smoothstep(0.03, 0.10 + fwidth(s) * 0.42, jDist)) * 0.14;
+          float joint = (1.0 - smoothstep(0.03, 0.10 + fwidth(s) * 0.42, jDist)) * 0.10;
           float nC = fbm(vec2(s * 0.22, localU * 3.5), 2);
 
-          vec3 curbCol = vec3(0.20, 0.218, 0.242) * (0.93 + 0.14 * nC) * (1.0 - joint);
-          curbCol *= mix(0.72, 1.0, smoothstep(0.0, 0.30, localU));
+          vec3 curbCol = vec3(0.205, 0.194, 0.184) * (0.94 + 0.12 * nC) * (1.0 - joint);
+          curbCol *= mix(0.80, 1.0, smoothstep(0.0, 0.30, localU));
 
-          float wPool = exp(-(sDistW * sDistW) * 0.016) * 0.55 + 0.20;
-          vec3 light = vec3(0.095, 0.108, 0.126) + vec3(0.95, 0.97, 1.0) * wPool * 0.52 + vec3(0.9, 0.11, 0.07) * exp(-(sDistR * sDistR) * 0.016) * 0.07;
-          light += (ambIrr * 0.92 + keyIrr * 0.48 + skyTint * 0.35) * daySpill;
+          float wPool = exp(-(sDistW * sDistW) * 0.008) * 0.16 + 0.34;
+          vec3 light = vec3(0.135, 0.130, 0.124) + vec3(1.01, 0.98, 0.93) * wPool * 0.32;
+          light += (ambIrr * 0.55 + keyIrr * 0.28 + skyTint * 0.22) * daySpill * 0.56;
           col = curbCol * light;
           heat = 0.43;
         } else {
-          // ---- DARK ASPHALT ROADWAY + CRISP MARKINGS + SPECULAR LIGHT POOLS ----
+          // ---- DARK ASPHALT ROADWAY + CRISP MARKINGS + SOFT LIGHT POOLS ----
           float u = p - 4.0;
           float grain = fbm(vec2(s * 0.85, u * 26.0), 2);
           float wear = exp(-pow((abs(u - 0.5) - 0.23) * 9.0, 2.0));
 
-          vec3 asphalt = vec3(0.042, 0.045, 0.052) * (0.86 + 0.32 * grain);
-          asphalt = mix(asphalt, vec3(0.068, 0.072, 0.080), wear * 0.35);
+          vec3 asphalt = vec3(0.038, 0.037, 0.036) * (0.88 + 0.28 * grain);
+          asphalt = mix(asphalt, vec3(0.058, 0.056, 0.055), wear * 0.32);
 
           float fwU = max(fwidth(u), 0.002);
           float fwS = max(fwidth(s), 0.05);
@@ -214,29 +211,31 @@ function makeTunnelInteriorMat(ctx) {
           float dashMask = smoothstep(0.0, 0.02 + fwS * 0.06, dashPhase) * (1.0 - smoothstep(0.42, 0.44 + fwS * 0.06, dashPhase));
           float centerLine = (1.0 - smoothstep(0.007, 0.014 + fwU, abs(u - 0.5))) * dashMask;
           float paint = clamp(edgeLine + centerLine, 0.0, 1.0);
-          asphalt = mix(asphalt, vec3(0.86, 0.87, 0.89), paint * 0.94);
+          asphalt = mix(asphalt, vec3(0.80, 0.79, 0.77), paint * 0.88);
 
-          float poolS = exp(-(sDistW * sDistW) * 0.014);
-          float poolWide = exp(-(sDistW * sDistW) * 0.0045);
+          float poolS = exp(-(sDistW * sDistW) * 0.009);
+          float poolWide = exp(-(sDistW * sDistW) * 0.003);
           float sidePool = exp(-pow((u - 0.22) * 3.4, 2.0)) + exp(-pow((u - 0.78) * 3.4, 2.0));
-          float redPool = exp(-(sDistR * sDistR) * 0.016) * exp(-pow((u - 0.5) * 4.2, 2.0));
+          float redPool = exp(-(sDistR * sDistR) * 0.014) * exp(-pow((u - 0.5) * 4.2, 2.0));
 
-          vec3 roadLight = vec3(0.09, 0.095, 0.11);
-          roadLight += vec3(1.0, 0.98, 0.92) * (poolS * sidePool * 0.92 + poolWide * 0.32);
-          roadLight += vec3(1.15, 0.13, 0.08) * redPool * 0.36;
-          roadLight += (ambIrr * 0.95 + keyIrr * 0.55 + skyTint * 0.35) * daySpill;
+          vec3 roadLight = vec3(0.13, 0.126, 0.120);
+          roadLight += vec3(1.01, 0.98, 0.93) * (poolS * sidePool * 0.34 + poolWide * 0.16);
+          roadLight += vec3(0.85, 0.06, 0.04) * redPool * 0.07;
+          roadLight += (ambIrr * 0.52 + keyIrr * 0.26 + skyTint * 0.18) * daySpill * 0.48;
 
           float ndv = max(dot(N, V), 0.0);
           float fres = pow(1.0 - ndv, 3.4);
-          vec3 spec = vec3(0.98, 0.96, 0.92) * (poolS * sidePool * 0.32 + poolWide * 0.08) * fres * (1.0 - paint * 0.45);
-          spec += vec3(1.15, 0.16, 0.09) * redPool * 0.28 * fres;
-          spec += skyTint * daySpill * 0.28 * fres;
+          vec3 spec = vec3(0.98, 0.95, 0.90) * (poolS * sidePool * 0.18 + poolWide * 0.05) * fres * (1.0 - paint * 0.45);
+          spec += vec3(0.85, 0.08, 0.05) * redPool * 0.06 * fres;
+          spec += skyTint * daySpill * 0.12 * fres;
 
           col = asphalt * roadLight + spec;
           heat = 0.46;
         }
 
-        vec3 outC = atmoApply(col, vW);
+        // Damp outdoor blue aerial haze inside the enclosed tunnel so deep interior walls stay warm grey
+        vec3 atmoC = atmoApply(col, vW);
+        vec3 outC = mix(col, atmoC, clamp(daySpill * 0.45, 0.0, 0.65));
         float distKm = length(vW - uCamPos) * 0.001;
         oColor = vec4(outC, 1.0);
         oData = vec4(heatApply(heat, vW - uCamPos), distKm, 0.0, 1.0);
@@ -352,7 +351,7 @@ function makeExitGlowMat(ctx) {
         float radial = exp(-r * r * 2.2) * smoothstep(1.0, 0.24, r);
         float d = length(uCamPos - vCenter);
         float distFade = smoothstep(26.0, 140.0, d) * (1.0 - smoothstep(700.0, 1450.0, d));
-        vec3 glow = vec3(0.84, 0.93, 1.08) * radial * distFade * 0.62;
+        vec3 glow = vec3(0.94, 0.96, 1.00) * radial * distFade * 0.38;
         oColor = vec4(glow, 0.0);
         oData = vec4(0.0);
       }
@@ -372,56 +371,102 @@ function tunnelMetrics(f) {
 
 function buildTunnelInterior(course, seg) {
   const N_ARCH = 48; // smooth round circular silhouette at 2560x1440 (no visible polygon facets!)
-  const step = 10;
-  const sStart = seg.s0 - 10;
-  const sEnd = seg.s1 + 10;
+  const sStart = seg.s0 - 10.5;
+  const sEnd = seg.s1 + 10.5;
   const segLen = seg.s1 - seg.s0;
-  const rows = Math.max(2, Math.ceil((sEnd - sStart) / step));
   const f = course.frame(), v = new THREE.Vector3();
 
+  // Sample the constant interior bore width (halfW inside seg, NOT the flared portal mouth!) so road & sidewalks
+  // never kink outward 45 deg or form a wide pale lip across the exit snow!
+  course.at(seg.s0 + Math.min(16, segLen * 0.25), f);
+  const boreW0 = tunnelMetrics(f).wFloor;
+  course.at(seg.s1 - Math.min(16, segLen * 0.25), f);
+  const boreW1 = tunnelMetrics(f).wFloor;
+
+  // Fine 2 m longitudinal sampling within 22 m of both portals (eliminates chord error & red rim slivers!), 10 m mid-bore
+  const vaultS = [];
+  const pushRange = (arr, a, b, dt) => {
+    for (let s = a; s < b - 1e-4; s += dt) arr.push(s);
+  };
+  pushRange(vaultS, sStart, Math.min(sEnd, seg.s0 + 16), 2.0);
+  pushRange(vaultS, Math.min(sEnd, seg.s0 + 16), Math.max(sStart, seg.s1 - 16), 10.0);
+  pushRange(vaultS, Math.max(sStart, seg.s1 - 16), sEnd, 2.0);
+  vaultS.push(sEnd);
+
+  // Road & sidewalks terminate cleanly right at the exit (seg.s1) and tuck below snow before the mouth
+  const roadS = [];
+  const rStart = seg.s0 - 8.0;
+  const rEnd = seg.s1;
+  pushRange(roadS, rStart, Math.min(rEnd, seg.s0 + 14), 2.0);
+  pushRange(roadS, Math.min(rEnd, seg.s0 + 14), Math.max(rStart, seg.s1 - 18), 10.0);
+  pushRange(roadS, Math.max(rStart, seg.s1 - 18), rEnd, 2.0);
+  roadS.push(rEnd);
+
+  const clamp01 = x => x < 0 ? 0 : x > 1 ? 1 : x;
+  const sm = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+  const roadMetrics = (s, f, m) => {
+    const u = clamp01((s - seg.s0) / Math.max(segLen, 1));
+    const wMax = boreW0 + (boreW1 - boreW0) * u;
+    const wFloor = Math.min(m.wFloor, wMax);
+    // Taper exit curbs & road deck smoothly DOWN below snow across the final 16 m (ZERO raised pale exit lip!)
+    const exitDrop = sm(seg.s1 - 16.0, seg.s1 - 1.0, s);
+    // Gently flush entrance curbs down toward the approach road snowbanks over seg.s0+4..seg.s0-8
+    const entryDrop = 1.0 - sm(seg.s0 - 7.0, seg.s0 + 4.0, s);
+    const curbH = 0.44 * (1 - exitDrop) * (1 - entryDrop * 0.72) - 0.30 * exitDrop;
+    const roadY = f.floor + 0.06 * (1 - exitDrop) - 0.24 * exitDrop;
+    return { wFloor, curbH, roadY };
+  };
+
   const strips = [
-    { count: N_ARCH + 1, evalPt(f, i, m, out, meta) {
-      const t = i / N_ARCH;
+    { sList: vaultS, count: N_ARCH + 1, evalPt(s, f, m, out, meta) {
+      const t = meta[1] / N_ARCH;
       const a = m.thetaMax * (1 - 2 * t);
       const lat = Math.sin(a) * m.r;
       const y = m.axisY + Math.cos(a) * m.r;
-      across(f, lat, Math.max(y, f.floor - 0.15), out);
+      across(f, lat, Math.max(y, f.floor - 0.65), out);
       meta[0] = t;
     } },
-    { count: 3, evalPt(f, i, m, out, meta) {
-      const curbW = Math.min(2.9, m.wFloor * 0.20);
-      const curbH = 0.44;
-      if (i === 0) { across(f, -m.wFloor - 0.18, f.floor + curbH, out); meta[0] = 2.0; }
-      else if (i === 1) { across(f, -(m.wFloor - curbW), f.floor + curbH, out); meta[0] = 2.88; }
-      else { across(f, -(m.wFloor - curbW - 0.35), f.floor + 0.05, out); meta[0] = 3.0; }
+    { sList: roadS, count: 3, evalPt(s, f, m, out, meta) {
+      const i = meta[1];
+      const rm = roadMetrics(s, f, m);
+      const curbW = Math.min(2.9, rm.wFloor * 0.20);
+      if (i === 0) { across(f, -rm.wFloor - 0.18, f.floor + rm.curbH, out); meta[0] = 2.0; }
+      else if (i === 1) { across(f, -(rm.wFloor - curbW), f.floor + rm.curbH, out); meta[0] = 2.88; }
+      else { across(f, -(rm.wFloor - curbW - 0.35), rm.roadY - 0.01, out); meta[0] = 3.0; }
     } },
-    { count: 3, evalPt(f, i, m, out, meta) {
-      const curbW = Math.min(2.9, m.wFloor * 0.20);
-      const curbH = 0.44;
-      if (i === 0) { across(f, m.wFloor - curbW - 0.35, f.floor + 0.05, out); meta[0] = 3.0; }
-      else if (i === 1) { across(f, m.wFloor - curbW, f.floor + curbH, out); meta[0] = 2.88; }
-      else { across(f, m.wFloor + 0.18, f.floor + curbH, out); meta[0] = 2.0; }
+    { sList: roadS, count: 3, evalPt(s, f, m, out, meta) {
+      const i = meta[1];
+      const rm = roadMetrics(s, f, m);
+      const curbW = Math.min(2.9, rm.wFloor * 0.20);
+      if (i === 0) { across(f, rm.wFloor - curbW - 0.35, rm.roadY - 0.01, out); meta[0] = 3.0; }
+      else if (i === 1) { across(f, rm.wFloor - curbW, f.floor + rm.curbH, out); meta[0] = 2.88; }
+      else { across(f, rm.wFloor + 0.18, f.floor + rm.curbH, out); meta[0] = 2.0; }
     } },
-    { count: 5, evalPt(f, i, m, out, meta) {
-      const curbW = Math.min(2.9, m.wFloor * 0.20);
-      const rw = m.wFloor - curbW - 0.30;
+    { sList: roadS, count: 5, evalPt(s, f, m, out, meta) {
+      const i = meta[1];
+      const rm = roadMetrics(s, f, m);
+      const curbW = Math.min(2.9, rm.wFloor * 0.20);
+      const rw = rm.wFloor - curbW - 0.30;
       const t = i / 4;
       const lat = rw * (1 - 2 * t);
-      across(f, lat, f.floor + 0.06, out);
+      across(f, lat, rm.roadY, out);
       meta[0] = 4.0 + t;
     } },
   ];
 
   const geos = [];
-  const metaTmp = [0];
+  const metaTmp = [0, 0];
   for (const st of strips) {
+    const sList = st.sList;
+    const rows = sList.length - 1;
     const P = [], M = [], I = [];
     for (let j = 0; j <= rows; j++) {
-      const s = Math.min(sEnd, sStart + j * step);
+      const s = sList[j];
       course.at(s, f);
       const m = tunnelMetrics(f);
       for (let i = 0; i < st.count; i++) {
-        st.evalPt(f, i, m, v, metaTmp);
+        metaTmp[1] = i;
+        st.evalPt(s, f, m, v, metaTmp);
         P.push(v.x, v.y, v.z);
         M.push(s - seg.s0, segLen, metaTmp[0], m.r);
       }
@@ -474,10 +519,10 @@ function buildPortalAndShell(course, heights, seg) {
     geos.push(g);
   }
 
-  // 1) Outer mountain-shroud barrel along the full tunnel (covers any holeTexture cut cleanly)
+  // 1) Outer mountain-shroud barrel strictly inside the constant-radius bore (never pinches across flared portals!)
   const barrelS = [];
-  for (let s = seg.s0 - 4; s < seg.s1 + 4; s += 16) barrelS.push(s);
-  barrelS.push(seg.s1 + 4);
+  for (let s = seg.s0 + 2; s < seg.s1 - 6; s += 16) barrelS.push(s);
+  barrelS.push(seg.s1 - 6);
   const N_B = 18;
   addStrip(barrelS, N_B + 1, (f, m, j, i, out, z) => {
     const t = i / N_B;
@@ -514,12 +559,12 @@ function buildPortalAndShell(course, heights, seg) {
       z[0] = 1; z[1] = 0; z[2] = 0;
     });
 
-    // c) Crisp thin scarlet-red inner safety warning band (+ recessed throat)
-    addStrip([sPortal + dir * 10.62, sPortal + dir * 10.55, sPortal + dir * 7.5], N_P + 1, (f, m, j, i, out, z) => {
+    // c) Crisp thin scarlet-red inner safety warning band (strictly outside inner vault m.r -> ZERO red slivers inside bore!)
+    addStrip([sPortal + dir * 10.62, sPortal + dir * 10.58, sPortal + dir * 10.35], N_P + 1, (f, m, j, i, out, z) => {
       const t = i / N_P;
       const a = (m.thetaMax + 0.06) * (1 - 2 * t);
       const redW = Math.max(1.05, m.r * 0.052);
-      const r = m.r + (j === 0 ? redW : 0.06);
+      const r = m.r + (j === 0 ? redW : (j === 1 ? 0.24 : 0.42));
       across(f, Math.sin(a) * r, Math.max(m.axisY + Math.cos(a) * r, f.floor - 2.0), out);
       z[0] = 0; z[1] = 1; z[2] = 0;
     });
@@ -572,22 +617,9 @@ function buildPortalAndShell(course, heights, seg) {
       z[0] = j === 0 ? 1 : 0; z[1] = 0; z[2] = j === 0 ? 0 : 1;
     });
 
-    // e) Solid concrete abutment pedestals flanking the lower portal edges (clean & compact, no jutting triangles!)
-    for (const side of [-1, 1]) {
-      const abS = [sPortal - dir * 6.0, sPortal + dir * 10.5, sPortal + dir * 18.0];
-      addStrip(abS, 3, (f, m, j, i, out, z) => {
-        const wOut = [4.5, 4.0, 2.5][j];
-        const lat = side * (m.wFloor + 1.2 + (i === 0 ? 0 : i === 1 ? wOut : wOut + 5.0));
-        const hTop = [11.0, 9.5, 1.2][j];
-        const y = i === 0 ? f.floor - 8.0 : (i === 1 ? f.floor + hTop : f.floor - 4.0);
-        across(f, lat, y, out);
-        z[0] = i < 2 ? 1 : 0; z[1] = 0; z[2] = i < 2 ? 0 : 1;
-      });
-    }
-
-    // f) Solid threshold foundation slab under the portal floor (guarantees zero magenta below floor!)
-    addStrip([sPortal - dir * 16.0, sPortal + dir * 14.0], 2, (f, m, j, i, out, z) => {
-      across(f, (i ? 1 : -1) * (m.wFloor + 20.0), f.floor - 0.30, out);
+    // e) Buried threshold foundation slab strictly inside the portal holeTexture zone (never pokes out as a road lip!)
+    addStrip([sPortal - dir * 26.0, sPortal - dir * 1.0], 2, (f, m, j, i, out, z) => {
+      across(f, (i ? 1 : -1) * (m.wFloor + 10.0), f.floor - 0.85, out);
       z[0] = 1; z[1] = 0; z[2] = 0;
     });
   }
@@ -604,8 +636,9 @@ export function createTunnel(ctx, course, heights) {
 
   const f = course.frame(), p = new THREE.Vector3(), up = new THREE.Vector3(), sideV = new THREE.Vector3();
   const mat4 = new THREE.Matrix4(), q = new THREE.Quaternion();
-  const whiteCol = new THREE.Color().setRGB(4.8, 4.6, 4.1);
-  const redCol = new THREE.Color().setRGB(5.8, 0.16, 0.09);
+  const whiteCol = new THREE.Color().setRGB(2.4, 2.35, 2.28);
+  // Calibrated cleanly under AgX highlight desaturation knee so crown bars stay SOLID deep scarlet red (no white/coral core!)
+  const redCol = new THREE.Color().setRGB(0.28, 0.0005, 0.0005);
 
   for (const seg of course.segments) {
     if (seg.kind !== 4) continue;
@@ -632,7 +665,7 @@ export function createTunnel(ctx, course, heights) {
         const px0 = f.pos.x, pz0 = f.pos.z, tx = f.tan.x, tz = f.tan.z, rx = f.right.x, rz = f.right.z;
         const th = Math.hypot(tx, tz) || 1;
         const ntx = tx / th, ntz = tz / th;
-        const hw = f.halfW, clH = f.ceil;
+        const hw = f.halfW, clH = f.ceil, flH = f.floor;
         for (let jj = j0; jj <= j1; jj++) {
           const wz = -HHALF + (jj + 0.5) * HCELL;
           for (let ii = i0; ii <= i1; ii++) {
@@ -644,7 +677,8 @@ export function createTunnel(ctx, course, heights) {
             if (lat >= hw + 1.4) continue;
             const rOut = hw + 2.0;
             const yTop = (clH - hw) + Math.sqrt(Math.max(0, rOut * rOut - lat * lat));
-            if (heights.heightAt(wx, wz) < yTop + 4.2) {
+            const gh = heights.heightAt(wx, wz);
+            if (gh > flH + 0.35 && gh < yTop + 4.2) {
               holeArr[jj * HN + ii] = 255;
               patched = true;
             }
@@ -672,14 +706,14 @@ export function createTunnel(ctx, course, heights) {
         lampList.push({ pos: p.clone(), quat: q.clone(), scale: new THREE.Vector3(1.15 * wScale, 0.22 * wScale, 8.8), color: whiteCol });
       }
 
-      // Bold center red safety lamp strip along crown
+      // Solid scarlet-red center ceiling bar along crown (matching video f0045/f0053 proportions)
       across(f, 0, m.axisY + rLamp, p);
       up.set(0, -1, 0);
       sideV.crossVectors(up, f.tan).normalize();
       up.crossVectors(f.tan, sideV).normalize();
       mat4.makeBasis(sideV, up, f.tan);
       q.setFromRotationMatrix(mat4);
-      lampList.push({ pos: p.clone(), quat: q.clone(), scale: new THREE.Vector3(1.38 * wScale, 0.24 * wScale, 6.4), color: redCol });
+      lampList.push({ pos: p.clone(), quat: q.clone(), scale: new THREE.Vector3(1.95 * wScale, 0.20 * wScale, 7.8), color: redCol });
     }
 
     // Soft additive daylight exit glow disc placed just inside the exit mouth
@@ -709,17 +743,43 @@ export function createTunnel(ctx, course, heights) {
     group.add(mesh);
   }
   if (lampList.length) {
-    const lampMat = worldMat(ctx, new THREE.MeshBasicMaterial({ color: 0xffffff }), { heat: 0.92, key: 'runtunlamp' });
+    // Dedicated unlit instanced shader without outdoor blue aerial fog so solid red crown bars stay deep red down the whole tube
+    const lampMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: { ...ctx.U },
+      vertexShader: `
+        in vec3 aCol;
+        out vec3 vCol;
+        out vec3 vW;
+        void main() {
+          vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          vW = wp.xyz;
+          vCol = aCol;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: PRECISION + `
+        uniform vec3 uCamPos;
+        in vec3 vCol;
+        in vec3 vW;
+        ` + OUT + ATMO_GLSL + `
+        void main() {
+          oColor = vec4(vCol, 1.0);
+          oData = vec4(heatApply(0.92, vW - uCamPos), length(vW - uCamPos) * 0.001, 0.0, 1.0);
+        }
+      `,
+    });
     const lampGeo = new THREE.BoxGeometry(1, 1, 1);
+    const colArr = new Float32Array(lampList.length * 3);
     const inst = new THREE.InstancedMesh(lampGeo, lampMat, lampList.length);
     for (let i = 0; i < lampList.length; i++) {
       const L = lampList[i];
       mat4.compose(L.pos, L.quat, L.scale);
       inst.setMatrixAt(i, mat4);
-      inst.setColorAt(i, L.color);
+      colArr[i * 3] = L.color.r; colArr[i * 3 + 1] = L.color.g; colArr[i * 3 + 2] = L.color.b;
     }
+    lampGeo.setAttribute('aCol', new THREE.InstancedBufferAttribute(colArr, 3));
     inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.frustumCulled = false;
     group.add(inst);
   }

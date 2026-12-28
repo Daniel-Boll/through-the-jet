@@ -1,11 +1,13 @@
 // Collision in course coordinates (owner: WP2).
 // createCollider(course, ground /* {heightAt(x,z), normalAt?(x,z,out)} */, extra = []) -> { track(), result(), query(state, point, out, dt?), addObstacles(list) }
 //   state: one per moving point (probe, camera); it keeps the nearest sample and the previous position. Set state.i = -1; state.moved = false after a teleport.
+//     state.open = true: the course edges and the open sky above it do not stop this point (rock, ice, ground and tunnels still do).
 //   query: tests the point AND the path to it from the last queried point. -> out = {
 //     s, lat, up (above the ground), kind,
 //     hit, depth, normal (unit, into the allowed side: move the point by normal*depth), side (-1 left, 1 right of the line, 0),
 //     what: '' | 'ground' | 'wall' | 'edge' | 'ceil' | 'tunnel' | 'portal' | 'arch' | 'post' | 'spire' | 'rock' | 'obstacle',
 //     into (0 grazing .. 1 head-on), vn (closing speed m/s), vt (sliding speed m/s)   [vn, vt only when dt is given]
+//     off (m beyond the edge or the ceiling, 0 on the course),
 //     soft (0..1: inside the soft band before a hard edge or the ceiling), push (unit, back towards the course; 0 when soft = 0) }
 //   addObstacles([{ s, pos: Vector3, radius, top?: Vector3 }]): spheres, or capsules from pos to top. Solid, swept.
 // Allowed region: above the ground, below ceil; |lat| <= halfW; tunnel: within halfW of the axis (height ceil - halfW) and above the deck.
@@ -22,19 +24,34 @@ export function createCollider(course, ground, extra = []) {
   const tunnels = course.segments.filter(g => g.kind === KIND.tunnel);
   const nb = Math.ceil(length / BUCKET), W = length / nb, buckets = Array.from({ length: nb }, () => []); // W: bucket length, whole lap = nb buckets
 
-  // ---- solids: capsule { a, b, r } (a sphere when a == b), cone { base, r, h }
+  // ---- solids: capsule (0), cone (1), taper (2: leaning tapered capsule), block (3: flat-faced convex polyhedron)
   function insert(o, s, reach) {
     const i0 = Math.floor((s - reach) / W), i1 = Math.floor((s + reach) / W);
     for (let i = i0; i <= i1; i++) buckets[((i % nb) + nb) % nb].push(o);
   }
   function capsule(s, a, b, r, what) {
-    insert({ cone: false, ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z, r, h: 0, what }, s, r + Math.hypot(b.x - a.x, b.z - a.z) / 2 + 24);
+    insert({ kind: 0, ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z, r, rb: r, h: 0, planes: null, what }, s, r + Math.hypot(b.x - a.x, b.z - a.z) / 2 + 24);
   }
   const addObstacles = list => { for (const o of list) capsule(o.s, o.pos, o.top || o.pos, o.radius, o.what || 'obstacle'); };
   for (const m of course.landmarks || []) {
     if (!m.solid) continue;
     const [w, h, d] = m.size, p = m.pos;
-    if (m.type === 'spire') insert({ cone: true, ax: p.x, ay: p.y, az: p.z, bx: 0, by: 0, bz: 0, r: w / 2, h, what: 'spire' }, m.s, w / 2 + 40);
+    if (m.solids && m.solids.length > 0) {
+      const what = m.type === 'spire' ? 'spire' : 'rock';
+      const reach = w / 2 + 44;
+      for (let si = 0; si < m.solids.length; si++) {
+        const sl = m.solids[si];
+        if (sl.kind === 'capsule') {
+          insert({ kind: 0, ax: sl.ax, ay: sl.ay, az: sl.az, bx: sl.bx, by: sl.by, bz: sl.bz, r: sl.r, rb: sl.r, h: 0, planes: null, what }, m.s, reach);
+        } else if (sl.kind === 'taper') {
+          const ex = sl.bx - sl.ax, ey = sl.by - sl.ay, ez = sl.bz - sl.az;
+          const l2 = ex * ex + ey * ey + ez * ez, rr = sl.ra - sl.rb;
+          insert({ kind: 2, ax: sl.ax, ay: sl.ay, az: sl.az, bx: sl.bx, by: sl.by, bz: sl.bz, r: sl.ra, rb: sl.rb, h: l2, a2: Math.max(1e-6, l2 - rr * rr), planes: null, what }, m.s, reach);
+        } else if (sl.kind === 'block') {
+          insert({ kind: 3, ax: sl.cx, ay: sl.cy, az: sl.cz, bx: 0, by: 0, bz: 0, r: sl.boundR, rb: 0, h: 0, planes: sl.planes, what }, m.s, reach);
+        }
+      }
+    } else if (m.type === 'spire') insert({ kind: 1, ax: p.x, ay: p.y, az: p.z, bx: 0, by: 0, bz: 0, r: w / 2, rb: 0, h, planes: null, what: 'spire' }, m.s, w / 2 + 40);
     else if (m.type === 'boulder') { const c = { x: p.x, y: p.y + h - w / 2, z: p.z }; capsule(m.s, c, c, w / 2, 'rock'); }
     else if (m.type === 'tpost') {
       const top = { x: p.x, y: p.y + h, z: p.z }, rx = Math.cos(m.heading), rz = Math.sin(m.heading), y = p.y + h - 1.6;
@@ -44,10 +61,54 @@ export function createCollider(course, ground, extra = []) {
   }
   addObstacles(extra);
 
-  // signed distance to a solid at (x, y, z); leaves the outward direction in nx, ny, nz. Convex, so convex along any straight path.
+  // signed distance to a solid at (x, y, z); leaves the outward direction in nx, ny, nz. Convex & 1-Lipschitz along any straight path.
   let nx = 0, ny = 0, nz = 0;
   function sdf(o, x, y, z) {
-    if (o.cone) {
+    const k = o.kind;
+    if (k === 3) {
+      // Flat-faced convex block: exact convex 1-Lipschitz half-space distance max_i(n_i · p - d_i)
+      const pl = o.planes, len = pl.length;
+      let maxD = -1e9, bnx = 0, bny = 1, bnz = 0;
+      for (let i = 0; i < len; i += 4) {
+        const px = pl[i], py = pl[i + 1], pz = pl[i + 2];
+        const d = px * x + py * y + pz * z - pl[i + 3];
+        if (d > maxD) { maxD = d; bnx = px; bny = py; bnz = pz; }
+      }
+      nx = bnx; ny = bny; nz = bnz;
+      return maxD;
+    }
+    if (k === 2) {
+      // Leaning tapered capsule (round cone from a with radius r to b with radius rb): exact convex Euclidean SDF
+      const bax = o.bx - o.ax, bay = o.by - o.ay, baz = o.bz - o.az;
+      const pax = x - o.ax, pay = y - o.ay, paz = z - o.az;
+      const l2 = o.h, il2 = 1 / l2, rr = o.r - o.rb, a2 = o.a2;
+      const py = pax * bax + pay * bay + paz * baz, pz = py - l2;
+      const qx = pax * l2 - bax * py, qy = pay * l2 - bay * py, qz = paz * l2 - baz * py;
+      const x2 = qx * qx + qy * qy + qz * qz;
+      const y2 = py * py * l2, z2 = pz * pz * l2;
+      const kk = (rr < 0 ? -1 : 1) * rr * rr * x2;
+      if ((pz < 0 ? -1 : 1) * a2 * z2 > kk) {
+        const dx = x - o.bx, dy = y - o.by, dz = z - o.bz, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (d > 1e-6) { nx = dx / d; ny = dy / d; nz = dz / d; } else { nx = 0; ny = 1; nz = 0; }
+        return d - o.rb;
+      }
+      if ((py < 0 ? -1 : 1) * a2 * y2 < kk) {
+        const d = Math.sqrt(pax * pax + pay * pay + paz * paz);
+        if (d > 1e-6) { nx = pax / d; ny = pay / d; nz = paz / d; } else { nx = 0; ny = -1; nz = 0; }
+        return d - o.r;
+      }
+      const l = Math.sqrt(l2), ca = Math.sqrt(a2 * il2), sa = rr / l;
+      const xl = Math.sqrt(x2);
+      if (xl > 1e-6) {
+        nx = (qx / xl) * ca + (bax / l) * sa;
+        ny = (qy / xl) * ca + (bay / l) * sa;
+        nz = (qz / xl) * ca + (baz / l) * sa;
+      } else {
+        nx = bax / l; ny = bay / l; nz = baz / l;
+      }
+      return (Math.sqrt(x2 * a2 * il2) + py * rr) * il2 - o.r;
+    }
+    if (k === 1) {
       const dx = x - o.ax, dz = z - o.az, q = Math.sqrt(dx * dx + dz * dz), v = y - o.ay, L = Math.sqrt(o.r * o.r + o.h * o.h);
       const ux = q > 1e-6 ? dx / q : 1, uz = q > 1e-6 ? dz / q : 0, up = ((q - o.r) * -o.r + v * o.h) / (L * L);
       if (up >= 1) { const e = v - o.h, d = Math.sqrt(q * q + e * e) || 1e-6; nx = dx / d; ny = e / d; nz = dz / d; return d - 1.5; }
@@ -151,7 +212,7 @@ export function createCollider(course, ground, extra = []) {
       if (K === KIND.canyon && lat <= hw && lat >= -hw) g = Math.min(g, base + 4); // the wall's foot in the height field is not a floor
       for (let t = 0; t < tunnels.length; t++) if (Math.abs(course.delta(tunnels[t].s0, s)) < 24 || Math.abs(course.delta(tunnels[t].s1, s)) < 24) g = Math.min(g, base);
     }
-    out.s = s; out.lat = lat; out.up = p.y - g; out.kind = K; out.hit = false; out.depth = 0; out.side = 0; out.what = ''; out.into = 0; out.vn = 0; out.vt = 0; out.soft = 0; out.push.set(0, 0, 0); out.normal.set(0, 1, 0);
+    out.s = s; out.lat = lat; out.up = p.y - g; out.off = tun ? 0 : Math.max(0, Math.abs(lat) - hw, p.y - top); out.kind = K; out.hit = false; out.depth = 0; out.side = 0; out.what = ''; out.into = 0; out.vn = 0; out.vt = 0; out.soft = 0; out.push.set(0, 0, 0); out.normal.set(0, 1, 0);
 
     if (g > p.y) {
       if (!tun && ground.normalAt) ground.normalAt(p.x, p.z, normal); else normal.set(0, 1, 0);
@@ -162,8 +223,8 @@ export function createCollider(course, ground, extra = []) {
       if (r > hw) take(out, r - hw, -lat * rx / r, -v / r, -lat * rz / r, 'tunnel', side);
     } else {
       const over = Math.abs(lat) - hw;
-      if (over > 0) take(out, over, -side * rx, 0, -side * rz, K === KIND.canyon ? 'wall' : 'edge', side);
-      if (p.y > top) take(out, p.y - top, 0, -1, 0, 'ceil', 0);
+      if (over > 0 && (!state.open || (K === KIND.canyon && p.y <= top))) take(out, over, -side * rx, 0, -side * rz, K === KIND.canyon ? 'wall' : 'edge', side);
+      if (p.y > top && !state.open) take(out, p.y - top, 0, -1, 0, 'ceil', 0);
       // soft band
       const bw = K === KIND.canyon ? 0 : Math.min(60, hw * .3), bc = K === KIND.canyon ? 30 : 70;
       const ws = bw > 0 ? Math.max(0, Math.min(1, (Math.abs(lat) - hw + bw) / bw)) : 0, wc = Math.max(0, Math.min(1, (p.y - top + bc) / bc));
@@ -195,7 +256,7 @@ export function createCollider(course, ground, extra = []) {
 
   return {
     query, addObstacles,
-    track: () => ({ i: -1, s: 0, lat: 0, x: 0, y: 0, z: 0, moved: false }),
-    result: () => ({ s: 0, lat: 0, up: 0, kind: 0, hit: false, depth: 0, normal: new THREE.Vector3(), side: 0, what: '', into: 0, vn: 0, vt: 0, soft: 0, push: new THREE.Vector3() }),
+    track: () => ({ open: false, i: -1, s: 0, lat: 0, x: 0, y: 0, z: 0, moved: false }),
+    result: () => ({ s: 0, lat: 0, up: 0, kind: 0, hit: false, depth: 0, normal: new THREE.Vector3(), side: 0, what: '', into: 0, vn: 0, vt: 0, soft: 0, off: 0, push: new THREE.Vector3() }),
   };
 }

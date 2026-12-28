@@ -66,17 +66,20 @@ export function create(ctx) {
     else o=vec4(0.);}`, uSt);
 
   // --- full-res composite
-  const uM = { ...U, uNv: F(), uVid: F(1), uSeeOut: F(), uG: V(2), uChase: V(4), uSunCol: V(3), uRollA: F(), uDay: F(1), uWarm: F(), uTx: V(2) };
-  const mMain = fsMaterial(OUTV + `uniform sampler2D tW,tC,tCD,tCl,tIR,tBloom,tStat;uniform float uCl,uCk,uReveal,uFullIR,uNv,uVid,uNight,uFrame,uRollA,uDay;uniform mat4 uInvCk,uInvW;uniform vec4 uChase;uniform vec3 uSunDir,uSunCol;uniform vec2 uTx,uRes;` + COMMON + `
+  const uM = { ...U, uNv: F(), uVid: F(1), uSeeOut: F(), uG: V(2), uChase: V(4), uOwn: V(4), uSunCol: V(3), uRollA: F(), uDay: F(1), uWarm: F(), uTx: V(2) };
+  const mMain = fsMaterial(OUTV + `uniform sampler2D tW,tC,tCD,tCl,tIR,tBloom,tStat;uniform float uCl,uCk,uReveal,uFullIR,uNv,uVid,uNight,uFrame,uRollA,uDay;uniform mat4 uInvCk,uInvW;uniform vec4 uChase;uniform vec4 uOwn;uniform sampler2D tWD;uniform vec3 uSunDir,uSunCol;uniform vec2 uTx,uRes;` + COMMON + `
 #include <tonemapping_pars_fragment>
 ` + LIGHT_GLSL + FRONT + FIELD + `
     float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
     vec3 wld(vec2 p){return litWorld(p);}
+    float notOwn(vec2 p){return length((p-uOwn.xy)*vec2(uRes.x/uRes.y,1.))>uOwn.z?1.:step(uOwn.w,textureLod(tWD,p,0.).g);} // 0 on the own jet: near, and inside its circle on the screen
     vec3 nrm(vec4 t){vec2 n=t.xy/max(t.w,.01)*2.-1.;return vec3(n,sqrt(max(0.,1.-dot(n,n))));}
     vec3 phos(float v){v=max(v,0.);return mix(vec3(.055,.80,.20),vec3(.46,1.,.58),sat(v*v*.85))*v;} // monochrome phosphor; the eye desaturates the brightest parts
     void main(){
       vec3 w=wld(vUv);
       if(uChase.z>0.){vec2 r=vUv-uChase.xy;float k=smoothstep(.3,.95,length(r*vec2(uRes.x/uRes.y,1.)))*uChase.z;if(k>.0005){float j=ign(gl_FragCoord.xy+5.588*mod(uFrame,64.))-.5;for(int i=1;i<5;i++)w+=wld(vUv-r*k*(float(i)+j)*.25);w*=.2;}}
+      // race: long blur, but the own jet neither smears nor is smeared over
+      if(uChase.w>0.&&uCk<.5){vec2 r=vUv-uChase.xy;float k=smoothstep(.12,.6,length(r*vec2(uRes.x/uRes.y,1.)))*uChase.w;if(k>.0008&&min(min(notOwn(vUv+uTx),notOwn(vUv-uTx)),min(notOwn(vUv+vec2(uTx.x,-uTx.y)),notOwn(vUv+vec2(-uTx.x,uTx.y))))>.5){float j=ign(gl_FragCoord.xy+5.588*mod(uFrame,64.)),n=1.;vec2 e=normalize(r*uRes)*uTx*1.6;for(int i=0;i<12;i++){vec2 p=vUv-r*k*(float(i)+j)/12.;float a=notOwn(p)*notOwn(p-e);w+=wld(p)*a;n+=a;}w/=n;}}
       vec4 q=uInvW*vec4(vUv*2.-1.,1.,1.);vec3 dw=normalize(q.xyz/q.w);
       float E=texelFetch(tStat,ivec2(0),0).r,al=texelFetch(tStat,ivec2(0),0).g,vis=texelFetch(tStat,ivec2(2,0),0).r;
       vec3 x=w,disp=vec3(0.);vec4 c=vec4(0.);float gh=0.;
@@ -174,10 +177,12 @@ export function create(ctx) {
     if (sun.z < -.05) uSt.uSunUv.value.set(sun.x / -sun.z * pr[0] * .5 + .5, sun.y / -sun.z * pr[5] * .5 + .5, pr[5] * .5); else uSt.uSunUv.value.z = 0;
     const sd = ctx.sys.atmosphere?.sunColor; if (sd) uM.uSunCol.value.copy(sd); else uM.uSunCol.value.set(3, 2.8, 2.4); uM.uRollA.value = e.roll + a.roll * .2 + e.yaw * .3;
     // chase: a little radial blur that grows with speed, centred on the direction of flight
-    uM.uChase.value.set(.5, .5, 0, 0); if (!ck) { sun.copy(a.gammaDir).applyQuaternion(q1); if (sun.z < -.2) { uM.uChase.value.x = THREE.MathUtils.clamp(sun.x / -sun.z * pr[0] * .5 + .5, .2, .8); uM.uChase.value.y = THREE.MathUtils.clamp(sun.y / -sun.z * pr[5] * .5 + .5, .2, .8); } uM.uChase.value.z = .017 * sm(a.tas, 170, 450) * (ctx.settings.motion ?? 1) * (sun.z < -.2 ? 1 : 0) * (ctx.expo?.blur ?? 1); }
+    uM.uChase.value.set(.5, .5, 0, 0); if (!ck) { sun.copy(a.gammaDir).applyQuaternion(q1); if (sun.z < -.2) { uM.uChase.value.x = THREE.MathUtils.clamp(sun.x / -sun.z * pr[0] * .5 + .5, .2, .8); uM.uChase.value.y = THREE.MathUtils.clamp(sun.y / -sun.z * pr[5] * .5 + .5, .2, .8); } uM.uChase.value.z = .017 * sm(a.tas, 170, 450) * (ctx.settings.motion ?? 1) * (sun.z < -.2 ? 1 : 0) * (ctx.expo?.blur ?? 1);
+      const race = ctx.expo?.speedBlur; if (race) { uM.uChase.value.w = race * sm(a.tas, 200, 520) * (ctx.settings.motion ?? 1) * (sun.z < -.2 ? 1 : 0); uM.uChase.value.z = 0;
+        own.copy(a.pos).sub(ctx.U.uCamPos.value); const d = own.length(); own.applyQuaternion(q1); const k = .5 / Math.max(1, -own.z); uM.uOwn.value.set(own.x * k * pr[0] + .5, own.y * k * pr[5] + .5, 14 * k * pr[5], (d + 9.5) * .001); } } /* Run sets its own, longer blur */
     uSt.uExpo.value.set(ctx.expo?.bias ?? 1, ctx.expo?.min ?? .22, ctx.expo?.max ?? 140);
   }
-  const m1 = new THREE.Matrix4(), q1 = new THREE.Quaternion();
+  const own = new THREE.Vector3(), m1 = new THREE.Matrix4(), q1 = new THREE.Quaternion();
 
   function resize(w, h) {
     W = w; H = h; [half, ldr, ...down, ...up, ...stat].forEach(t => t?.dispose()); half = makeRT(Math.max(2, w >> 1), Math.max(2, h >> 1)); down = []; up = [];

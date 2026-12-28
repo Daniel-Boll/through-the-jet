@@ -17,6 +17,7 @@ import { createSlots } from './slots.js';
 
 const PLAYER = { base: 0x6b7078, accent: 0xc4551c, pattern: 'plain', number: 1 };
 const EXPOSURE = { bias: 1, min: .22, max: 140, blur: 1 };
+const SPEED_BLUR = .075;            // length of the smear at full speed, as a part of the way to the centre of the picture
 const records = createRecords();
 
 async function load(ctx, progress) {
@@ -44,7 +45,7 @@ async function load(ctx, progress) {
   return {
     slots, objects: [group],
     actions: { restart() { race.restart(); camera.snap(); ctx.emit('viewcut'); }, pause(on) { const was = ctx.game.state; race.pause(on); if (was === 'paused' && ctx.game.state === 'playing') resume(); view(); }, toggleView, setView },
-    quality: { msaa: 2 }, env: world.env || { tod: 12, cloudCover: .25 }, camera: { near: 1.5, far: 60000 }, exposure: { ...EXPOSURE, ...world.exposure },
+    quality: { msaa: 2 }, env: world.env || { tod: 12, cloudCover: .25 }, camera: { near: 1.5, far: 60000 }, exposure: { ...EXPOSURE, ...world.exposure, speedBlur: SPEED_BLUR },
     start(opts) {
       ctx.ownWorld = player; ctx.U.uCloudShadowTex.value = white; ctx.input.mouseFly = true;
       fx.reset(); test.follow(false); race.start(opts); ctx.game.course = outline(); ctx.game.race = race; camera.snap(); if (window.__sim) window.__sim.run = test;

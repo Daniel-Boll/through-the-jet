@@ -81,9 +81,9 @@ void main() {
 }
 `;
 
-// Dedicated seamless 1024x1024 Stratified Fractured Alpine Granite/Slate detail map (baked ONCE at load in ~1 ms!)
-// RG = crisp normal (nx, ny), B = unclipped block/ledge height (0..1), A = granite facet tone + fracture crevices (0..1).
-// Eliminates vertically-stretched soft streaks and holds razor-sharp geological detail at 100 m distance with hardware 8x aniso!
+// Dedicated seamless 1024x1024 Slanted-Strata & Vertically-Fractured Alpine Granite/Slate map (baked ONCE at load in ~1 ms!)
+// RG = crisp normal (nx, ny), B = stepped ledge/facet height (0..1), A = granite mineral tone + fracture crevices (0..1).
+// ZERO closed Voronoi polygon cells (no cracked mud!); built from tilted geological bedding planes & steep tectonic fractures.
 const ROCK_BAKE_FRAG = COMMON + `
 layout(location=0) out vec4 o;
 vec2 pGrad(vec2 i, vec2 per, float sd) {
@@ -109,62 +109,66 @@ float pFbm(vec2 uv, vec2 per, int oc, float sd) {
   }
   return s;
 }
-vec4 pVor(vec2 uv, vec2 per, float sd) {
-  vec2 p = uv * per, i = floor(p), f = p - i;
-  float d1 = 9.0, d2 = 9.0;
-  vec2 id = vec2(0.0);
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      vec2 g = vec2(float(x), float(y));
-      vec2 h = h22(mod(i + g, per) + sd * 13.7);
-      vec2 r = g + h - f;
-      float d = length(r);
-      if (d < d1) { d2 = d1; d1 = d; id = h; }
-      else if (d < d2) { d2 = d; }
-    }
-  }
-  return vec4(d1, d2, id);
+float pRidge(vec2 uv, vec2 per, float sd) {
+  return 1.0 - abs(pNoise(uv * per, per, sd));
 }
 vec2 evalRock(vec2 uv) {
-  // Organic multi-scale geological warp so fracture planes and strata break naturally across mountains (ZERO horizontal zebra stripes!)
-  vec2 warp = vec2(pFbm(uv, vec2(3.0, 3.0), 3, 1.0), pFbm(uv, vec2(3.0, 3.0), 3, 7.0)) * 0.055;
+  // Broad organic tectonic warp so strata dip and flex gently across faces (zero straight horizontal bars)
+  vec2 warp = vec2(
+    pFbm(uv, vec2(2.0, 2.0), 3, 1.0),
+    pFbm(uv, vec2(2.0, 2.0), 3, 7.0)
+  ) * 0.065;
   vec2 w = uv + warp;
 
-  // Three irregular scales of angular fractured alpine granite blocks (organic polygonal cliff masonry)
-  vec4 b1 = pVor(w, vec2(4.0, 3.0), 2.0);
-  vec4 b2 = pVor(w + warp * 0.45, vec2(11.0, 9.0), 9.0);
-  vec4 b3 = pVor(uv + warp * 0.25, vec2(24.0, 20.0), 17.0);
-  float cr1 = smoothstep(0.0, 0.14, b1.y - b1.x);
-  float cr2 = smoothstep(0.0, 0.15, b2.y - b2.x);
-  float cr3 = smoothstep(0.0, 0.18, b3.y - b3.x);
+  // 1. Slanted geological strata (integer-sheared periodic coords => 100% seamless tiling at ~18 deg & -14 deg dips!)
+  //    qS1.y = w.x + 3*w.y stays constant along direction (3, -1) -> natural dipping strata bands!
+  vec2 qS1 = vec2(w.x, w.x + 3.0 * w.y);
+  vec2 qS2 = vec2(w.x, -w.x + 4.0 * w.y);
+  float s1a = pNoise(qS1 * vec2(2.0, 3.0), vec2(2.0, 3.0), 11.0);
+  float s1b = pNoise(qS1 * vec2(4.0, 7.0), vec2(4.0, 7.0), 17.0);
+  float s1c = pNoise(qS1 * vec2(8.0, 15.0), vec2(8.0, 15.0), 23.0);
+  float strata1 = s1a * 0.52 + s1b * 0.32 + s1c * 0.16;
 
-  // Aperiodic, block-offset fractured bedding ledges (thickness varies strongly per block -> realistic layered rock, never pancakes!)
-  float sy = w.y * (3.5 + 2.5 * b1.z) + w.x * 0.35 + b1.w * 2.4 + pFbm(w, vec2(5.0, 5.0), 3, 14.0) * 0.85;
-  float bedWave = sin(sy * 6.283) * 0.5 + 0.5;
-  float bedShelf = smoothstep(0.20, 0.82, bedWave) * (0.45 + 0.55 * cr1);
+  float s2a = pNoise(qS2 * vec2(2.0, 3.0), vec2(2.0, 3.0), 29.0);
+  float s2b = pNoise(qS2 * vec2(5.0, 8.0), vec2(5.0, 8.0), 35.0);
+  float dipMix = smoothstep(-0.25, 0.35, pNoise(uv * vec2(2.0, 2.0), vec2(2.0, 2.0), 41.0));
+  float strataRaw = mix(strata1, s2a * 0.60 + s2b * 0.40, dipMix * 0.42);
+  // Crisp stepped sedimentary/metamorphic rock shelves (aperiodic thickness -> bold slanted bands, never regular stripes!)
+  float bedStep = smoothstep(-0.26, 0.24, strataRaw) * 0.58 + smoothstep(0.04, 0.48, strataRaw) * 0.42;
 
-  // Sharp angular ridged rock facets + fine mineral fracture grain
-  float ridge = 1.0 - abs(pNoise(w * vec2(8.0, 7.0), vec2(8.0, 7.0), 21.0));
-  float fine = pFbm(uv, vec2(22.0, 22.0), 3, 33.0);
+  // 2. Vertical & steep-angled tectonic fractures (stretched vertically, discontinuous -> crisp chiseled granite joints!)
+  vec2 qV1 = vec2(3.0 * w.x - w.y, w.y);   // ~72 deg steep shear joints
+  vec2 qV2 = vec2(5.0 * w.x + w.y, w.y);   // ~79 deg near-vertical cleavage
+  float vLine1 = pRidge(qV1, vec2(2.0, 3.0), 47.0);
+  float vLine2 = pRidge(qV2, vec2(2.0, 4.0), 53.0);
+  float vLine3 = pRidge(vec2(w.x + warp.x * 0.5, w.y), vec2(14.0, 5.0), 61.0);
+  // Patchy vertical fracture continuity mask so cracks start/stop naturally and NEVER form closed mud cells!
+  float vMask1 = smoothstep(-0.18, 0.42, pNoise(qV1 * vec2(1.0, 2.0), vec2(1.0, 2.0), 67.0));
+  float vMask2 = smoothstep(-0.12, 0.46, pNoise(qV2 * vec2(1.0, 3.0), vec2(1.0, 3.0), 73.0));
+  float crack1 = smoothstep(0.76, 0.96, vLine1) * vMask1;
+  float crack2 = smoothstep(0.78, 0.97, vLine2) * vMask2;
+  float crack3 = smoothstep(0.80, 0.97, vLine3) * 0.65;
+  float vFrac = clamp(crack1 * 0.72 + crack2 * 0.52 + crack3 * 0.36, 0.0, 1.0);
 
-  float h = 0.28 * (0.5 + 0.65 * (b1.z - 0.5)) * cr1
-          + 0.20 * (0.5 + 0.60 * (b2.z - 0.5)) * cr2
-          + 0.14 * bedShelf
-          + 0.12 * cr1 * cr2
-          + 0.10 * ridge * ridge
-          + 0.08 * cr3
-          + 0.12 * fine;
+  // 3. Angular vertical-fluted chisel facets + fine crystalline mineral grain
+  float flute = pNoise(vec2(w.x, w.y) * vec2(10.0, 3.0), vec2(10.0, 3.0), 79.0);
+  float fine = pFbm(uv, vec2(22.0, 22.0), 3, 89.0);
+
+  float h = 0.40 * bedStep
+          + 0.22 * (flute * 0.5 + 0.5)
+          + 0.20 * (strataRaw * 0.5 + 0.5)
+          + 0.14 * (fine * 0.5 + 0.5)
+          - 0.28 * vFrac;
   h = clamp(h, 0.0, 1.0);
 
-  float tone = 0.50
-             + 0.24 * (b1.w - 0.5)
-             + 0.16 * (b2.w - 0.5)
-             + 0.10 * (b3.w - 0.5)
-             + 0.10 * (bedShelf - 0.45)
+  // Balanced cool-slate mineral variation + crisp vertical fracture crevices (never near-black mud cracks!)
+  float tone = 0.54
+             + 0.20 * strataRaw
+             + 0.14 * (bedStep - 0.5)
+             + 0.10 * flute
              + 0.14 * fine;
-  // Crisp irregular fracture cracks & joint crevices (NO repeating horizontal dark lines!)
-  float seam = min(mix(0.46, 1.0, cr1), mix(0.66, 1.0, cr2)) * mix(0.84, 1.0, cr3);
-  tone = clamp(tone * seam, 0.0, 1.0);
+  float crevice = 1.0 - vFrac * 0.36;
+  tone = clamp(tone * crevice, 0.18, 1.0);
   return vec2(h, tone);
 }
 void main() {
@@ -174,7 +178,7 @@ void main() {
   float hR = evalRock(vUv + vec2(e, 0.0)).x;
   float hD = evalRock(vUv - vec2(0.0, e)).x;
   float hU = evalRock(vUv + vec2(0.0, e)).x;
-  vec2 d = vec2(hL - hR, hD - hU) * 16.0;
+  vec2 d = vec2(hL - hR, hD - hU) * 15.0;
   vec2 n = d / sqrt(1.0 + dot(d, d));
   o = vec4(n * 0.5 + 0.5, c.x, c.y);
 }
@@ -206,21 +210,23 @@ float evalSnow(vec2 uv) {
   );
   vec2 q = uv + w;
 
-  // 1. Broad rolling snow swells & scooped wind gullies (organic meandering contours like f0258!)
+  // 1. Broad rolling snow swells, wind-carved ridges & scooped gullies (large enough to read through speed blur!)
   float sw1 = pNoise(q * vec2(2.0, 3.0), vec2(2.0, 3.0), 41.0);
-  float g1  = 1.0 - abs(pNoise(q * vec2(2.0, 4.0), vec2(2.0, 4.0), 15.0));
-  float drift1 = smoothstep(0.05, 0.95, g1 * g1);
+  float g1  = 1.0 - abs(pNoise(q * vec2(2.0, 3.0), vec2(2.0, 3.0), 15.0));
+  float drift1 = smoothstep(0.08, 0.92, g1 * g1);
+  // Crisp scooped concave wind hollows / shallow gullies meandering between broad snow swells
+  float gul1 = smoothstep(0.24, 0.88, 1.0 - abs(pNoise(q * vec2(2.0, 4.0), vec2(2.0, 4.0), 61.0)));
 
   // 2. Patchy wind-carved sastrugi ribs & small gullies (modulated by broad envelope so they fade in & out organically!)
-  float env = smoothstep(-0.35, 0.45, pNoise(uv * vec2(2.0, 2.0), vec2(2.0, 2.0), 53.0));
-  float n2 = pNoise((q + w * 0.5) * vec2(3.0, 6.0), vec2(3.0, 6.0), 23.0);
+  float env = smoothstep(-0.32, 0.44, pNoise(uv * vec2(2.0, 2.0), vec2(2.0, 2.0), 53.0));
+  float n2 = pNoise((q + w * 0.5) * vec2(3.0, 5.0), vec2(3.0, 5.0), 23.0);
   float r2 = 1.0 - abs(n2);
-  float sastrugi = r2 * r2 * (0.45 + 0.55 * env);
+  float sastrugi = r2 * r2 * (0.48 + 0.52 * env);
 
   // 3. Soft subtle wind-scoured snow ripples
   float n3 = pNoise(q * vec2(6.0, 10.0), vec2(6.0, 10.0), 31.0);
 
-  float h = 0.42 * (sw1 * 0.5 + 0.5) + 0.34 * drift1 + 0.19 * sastrugi + 0.06 * (n3 * 0.5 + 0.5);
+  float h = 0.42 * (sw1 * 0.5 + 0.5) + 0.34 * drift1 + 0.22 * sastrugi - 0.14 * gul1 + 0.06 * (n3 * 0.5 + 0.5);
   return clamp(h, 0.0, 1.0);
 }
 void main() {
@@ -230,10 +236,10 @@ void main() {
   float hR = evalSnow(vUv + vec2(e, 0.0));
   float hD = evalSnow(vUv - vec2(0.0, e));
   float hU = evalSnow(vUv + vec2(0.0, e));
-  // Smooth sculpted snow-drift slope normals (rich sunlit crests & creamy glacial-blue gullies without noisy stripes!)
-  vec2 d = vec2((hL - hR) * 10.5, (hD - hU) * 13.5);
+  // Bold sculpted snow-drift & wind-ridge normals (clearly visible in shade AND through radial speed blur!)
+  vec2 d = vec2((hL - hR) * 16.5, (hD - hU) * 21.0);
   vec2 n = d / sqrt(1.0 + dot(d, d));
-  float crest = smoothstep(0.36, 0.78, hC);
+  float crest = smoothstep(0.40, 0.80, hC);
   o = vec4(n * 0.5 + 0.5, hC, crest);
 }
 `;
@@ -248,7 +254,9 @@ layout(location=0) out vec4 o;
 float sampleFastH(vec2 xz, float lod) {
   vec2 uv = (xz + RHALF) / RSIZE;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return -1e5;
-  return textureLod(uRunHC, uv, lod).r;
+  vec2 c = textureLod(uRunHC, uv, lod).rg;
+  // Blend coarse avg & max so sharp alpine ridge crests retain clean cast shadows at distance
+  return mix(c.r, c.g, 0.35);
 }
 void main() {
   vec2 xz = (vUv - 0.5) * RSIZE;
@@ -269,7 +277,7 @@ void main() {
     float hm = i < 24 ? runHeightAt(p) : sampleFastH(p, lod);
     float rayH = h0 + t * tanEl + 0.45;
     float diff = hm - rayH;
-    float pen = clamp(1.0 - diff / max(t * 0.026, 2.2), 0.0, 1.0);
+    float pen = clamp(1.0 - diff / max(t * 0.0135, 1.8), 0.0, 1.0);
     sh = min(sh, pen);
     if (sh < 0.004) { sh = 0.0; break; }
     t += max(6.0, t * 0.088);
@@ -322,7 +330,7 @@ void main() {
     }
     occ += atan(maxTan) * (2.0 / PI);
   }
-  float skyAO = clamp(1.0 - occ * 0.125 * 0.88, 0.34, 1.0);
+  float skyAO = clamp(1.0 - occ * 0.125 * 0.78, 0.48, 1.0);
 
   // 3. Macro leeward snow-drift accumulation
   float lee = sampleFastH(xz - vec2(32.0, -18.0), 1.0) - sampleFastH(xz + vec2(32.0, -18.0), 1.0);
@@ -383,118 +391,116 @@ void shadeAlpine(vec3 wp, vec3 n0, float cav, float sunSh, float skyAO, float dr
   // ---- Crisp Stratified Fractured Alpine Granite/Slate + Sharp Snow-to-Rock Contact (Point 4) ----
   // Uses dedicated 1024^2 anisotropic uRunRock at 3 triplanar scales (macro 145 m, mid 36 m, close 11 m):
   // ZERO stretched vertical streaks, crisp detail at 100 m distance, sharp irregular snowline with drifts & outcrops!
-  vec3 rockCol = vec3(0.145, 0.138, 0.132);
+  vec3 rockCol = vec3(0.135, 0.126, 0.118);
   vec3 rockDN = vec3(0.0);
   float rockMask = 0.0;
-  if (steep > 0.08 || cav > 0.59) {
+  if (steep > 0.088 || cav > 0.59) {
     vec4 nA = tdSimple(0.0, p / 3800.0);
     vec4 nB = tdSimple(0.0, p / 420.0 + 0.31);
-    vec4 nDrift = tdSimple(0.0, p / 64.0 + 0.17);
-    float midRockW   = 1.0 - smoothstep(260.0, 760.0, dist);
-    float closeRockW = 1.0 - smoothstep(105.0, 250.0, dist);
+    float midRockW   = 1.0 - smoothstep(240.0, 680.0, dist);
+    float closeRockW = 1.0 - smoothstep(95.0, 220.0, dist);
+    vec4 nDrift = closeRockW > 0.01 ? tdSimple(0.0, p / 64.0 + 0.17) : nB;
     float wx = smoothstep(0.32, 0.68, abs(n0.x) / (abs(n0.x) + abs(n0.z) + 1e-4));
     float topW = smoothstep(0.76, 0.90, n0.y);
 
-    // Gently-warped horizontal-dominant triplanar coordinates (zero vertical stretching!)
-    vec2 uvXY = wp.xy + vec2((nA.r - 0.5) * 42.0, (nA.g - 0.5) * 16.0);
-    vec2 uvZY = wp.zy + vec2((nA.g - 0.5) * 42.0, (nA.r - 0.5) * 16.0);
+    // Gently-warped triplanar coordinates with irrational scale ratios (slanted strata + vertical fractures, zero mud cells!)
+    vec2 uvXY = wp.xy + vec2((nA.r - 0.5) * 52.0, (nA.g - 0.5) * 24.0);
+    vec2 uvZY = wp.zy + vec2((nA.g - 0.5) * 52.0, (nA.r - 0.5) * 24.0);
 
     vec4 rMacro;
-    if (wx < 0.05) rMacro = texture(uRunRock, uvXY / vec2(150.0, 112.0));
-    else if (wx > 0.95) rMacro = texture(uRunRock, uvZY / vec2(150.0, 112.0) + 0.37);
-    else rMacro = mix(texture(uRunRock, uvXY / vec2(150.0, 112.0)), texture(uRunRock, uvZY / vec2(150.0, 112.0) + 0.37), wx);
-    if (topW > 0.14) rMacro = mix(rMacro, texture(uRunRock, p / 118.0 + 0.21), topW);
+    if (wx < 0.05) rMacro = texture(uRunRock, uvXY / vec2(185.0, 128.0));
+    else if (wx > 0.95) rMacro = texture(uRunRock, uvZY / vec2(185.0, 128.0) + 0.37);
+    else rMacro = mix(texture(uRunRock, uvXY / vec2(185.0, 128.0)), texture(uRunRock, uvZY / vec2(185.0, 128.0) + 0.37), wx);
+    if (topW > 0.14) rMacro = mix(rMacro, texture(uRunRock, p / 138.0 + 0.21), topW);
 
-    // Second finer triplanar scale (~36x26 m fractured rock blocks & horizontal bedding ledges, crisp at 100-400 m!)
+    // Second finer triplanar scale (~52x36 m fractured slate strata & vertical joints, crisp at 100-600 m!)
     vec4 rMid = vec4(0.5);
     if (midRockW > 0.01) {
-      if (wx < 0.35) rMid = texture(uRunRock, wp.xy / vec2(36.0, 26.0) + 0.13);
-      else if (wx > 0.65) rMid = texture(uRunRock, wp.zy / vec2(36.0, 26.0) + 0.57);
-      else rMid = mix(texture(uRunRock, wp.xy / vec2(36.0, 26.0) + 0.13), texture(uRunRock, wp.zy / vec2(36.0, 26.0) + 0.57), wx);
+      if (wx < 0.35) rMid = texture(uRunRock, wp.xy / vec2(52.0, 36.0) + 0.13);
+      else if (wx > 0.65) rMid = texture(uRunRock, wp.zy / vec2(52.0, 36.0) + 0.57);
+      else rMid = mix(texture(uRunRock, wp.xy / vec2(52.0, 36.0) + 0.13), texture(uRunRock, wp.zy / vec2(52.0, 36.0) + 0.57), wx);
     }
 
-    // Third close-up fracture & crack scale (~11.5x8.5 m, crisp rock detail & normal relief at 60-200 m!)
+    // Third close-up fracture & grain scale (~15x10.5 m, crisp rock detail & normal relief at 60-200 m!)
     vec4 rClose = vec4(0.5);
     if (closeRockW > 0.01) {
       vec2 cUv = wx < 0.5 ? wp.xy : wp.zy;
-      rClose = texture(uRunRock, cUv / vec2(11.5, 8.5) + 0.31);
+      rClose = texture(uRunRock, cUv / vec2(15.0, 10.5) + 0.31);
     }
 
-    // Natural tilted geological bedding + block-to-block mineral variation
-    float sy = dot(wp, vec3(0.09, 1.0, -0.07)) + 48.0 * (nA.r - 0.5) + 14.0 * (nB.r - 0.5);
-    float strata = sin(sy * 0.075 + rMacro.b * 2.4) * 0.5 + 0.5;
-    float facetTone = smoothstep(0.14, 0.86, rMacro.a * 0.62 + strata * 0.38);
+    // Aperiodic mineral & bedding variation driven by slanted-strata texture + broad geological noise (ZERO sine stripes!)
+    float macroBand = smoothstep(0.14, 0.84, rMacro.b * 0.68 + nB.r * 0.32);
+    float facetTone = smoothstep(0.12, 0.86, rMacro.a * 0.66 + macroBand * 0.34);
 
-    // Medium-dark alpine grey-brown granite/slate (matches video f0106/f0172/f0182/f0281 — crisp contrast, never black mud!)
-    vec3 rockDark = vec3(0.056, 0.058, 0.066);
-    vec3 rockMid  = vec3(0.142, 0.134, 0.128);
-    vec3 rockWarm = vec3(0.214, 0.197, 0.182);
-    rockCol = mix(rockDark, rockMid, smoothstep(0.14, 0.86, facetTone * 0.58 + rMacro.b * 0.42));
-    rockCol = mix(rockCol, rockWarm, smoothstep(0.50, 0.86, facetTone) * 0.44);
-    rockCol *= mix(0.76, 1.18, rMacro.a);
-    // Crisp fractured rock faces, crevices & horizontal bedding detail at near/mid distance
-    rockCol *= mix(1.0, 0.66 + 0.62 * smoothstep(0.14, 0.86, rMid.a * 0.62 + rMid.b * 0.38), midRockW);
+    // Rich bare grey-brown alpine rock (warm taupe-granite in sun, crisp dark charcoal-slate in shade, NEVER near-black!)
+    vec3 rockDark = vec3(0.068, 0.066, 0.072);
+    vec3 rockMid  = vec3(0.148, 0.138, 0.132);
+    vec3 rockWarm = vec3(0.232, 0.208, 0.184);
+    rockCol = mix(rockDark, rockMid, smoothstep(0.12, 0.86, facetTone * 0.56 + rMacro.b * 0.44));
+    rockCol = mix(rockCol, rockWarm, smoothstep(0.42, 0.84, facetTone) * 0.52);
+    rockCol *= mix(0.74, 1.20, rMacro.a);
+    // Crisp slanted strata & vertical fracture detail at near/mid distance
+    rockCol *= mix(1.0, 0.68 + 0.60 * smoothstep(0.14, 0.86, rMid.a * 0.64 + rMid.b * 0.36), midRockW);
     rockCol *= mix(1.0, 0.76 + 0.42 * smoothstep(0.16, 0.84, rClose.a * 0.60 + rClose.b * 0.40), closeRockW);
 
-    // Crisp multi-scale triplanar rock normal perturbation (sharp horizontal ledges & vertical fracture seams!)
-    vec2 dRock = (rMacro.xy - 0.5) * 0.96
+    // Crisp multi-scale triplanar rock normal perturbation (slanted ledges & vertical fractures!)
+    vec2 dRock = (rMacro.xy - 0.5) * 1.06
                + (rMid.xy   - 0.5) * 1.48 * midRockW
-               + (rClose.xy - 0.5) * 1.18 * closeRockW;
+               + (rClose.xy - 0.5) * 1.12 * closeRockW;
     rockDN = mix(mix(vec3(dRock.x, dRock.y * 0.82, 0.0), vec3(0.0, dRock.y * 0.82, dRock.x), wx), vec3(dRock.x * 0.55, 0.0, dRock.y * 0.55), topW);
 
-    // SHARP, IRREGULAR SNOW-TO-ROCK LINE (Point 4: drifts climbing hollows + jagged outcrops poking cleanly through snow!)
-    // Zero blurred 24 m corridor smear on steep slopes!
-    float ledgeSnow = smoothstep(0.56, 0.84, strata + (rMacro.y - 0.5) * 0.34 + (rMid.y - 0.5) * 0.32 * midRockW)
-                    * (1.0 - topW) * smoothstep(0.46, 0.11, steep);
-    float gullySnow = smoothstep(0.50, 0.33, cav) * 0.34;
-    // Strong multi-scale irregular breakup: drifts push snow up hollows while crisp rock ribs poke out into the snow apron
-    float outcropBreak = (nDrift.r - 0.5) * 0.32
-                       + (rMacro.b - 0.5) * 0.22
-                       + (rMid.b - 0.5) * 0.26 * midRockW
-                       + (rClose.b - 0.5) * 0.16 * closeRockW
+    // BOLD BARE ROCK IN STEPPED, SLANTED BANDS (video f0035, f0165, f0185):
+    // Gentle slopes (<28 deg, steep < 0.115) stay pure snow; steep slopes break into stepped slanted bare grey-brown rock bands!
+    float ledgeSnow = smoothstep(0.46, 0.82, rMacro.b * 0.62 + (rMacro.y - 0.5) * 0.58 + (rMid.y - 0.5) * 0.34 * midRockW + (nB.g - 0.5) * 0.24)
+                    * (1.0 - topW) * smoothstep(0.58, 0.11, steep);
+    float gullySnow = smoothstep(0.50, 0.30, cav) * 0.40;
+    float outcropBreak = (nDrift.r - 0.5) * 0.22
+                       + (rMacro.b - 0.5) * 0.28
+                       + (rMid.b - 0.5) * 0.22 * midRockW
+                       + (rClose.b - 0.5) * 0.14 * closeRockW
                        + (nB.r - 0.5) * 0.14;
-    // Only damp low-slope rock noise on the flat valley floor (NEVER smear steep wall bases!)
-    float flatCorrDamp = isCorridor * smoothstep(0.14, 0.05, steep) * 0.38;
-    float rockScore = steep * 1.62
-      + (cav - 0.5) * 0.86
+    float flatCorrDamp = isCorridor * smoothstep(0.115, 0.042, steep) * smoothstep(0.62, 0.52, cav) * 0.42;
+    float slopeRock = smoothstep(0.095, 0.285, steep) * 0.78 + steep * 0.68;
+    float rockScore = slopeRock
+      + (cav - 0.5) * 0.88
       + outcropBreak
-      - (drift - 0.5) * 0.16
-      - ledgeSnow * 0.42
+      - (drift - 0.5) * 0.14
+      - ledgeSnow * 0.40
       - gullySnow
       - flatCorrDamp;
     // Razor-sharp physical snow-drift contact edge (1-2 m wide near camera, never an out-of-focus grey band!)
-    float edgeW = mix(0.011, 0.044, smoothstep(260.0, 1800.0, dist));
-    rockMask = smoothstep(0.45 - edgeW, 0.45 + edgeW, rockScore);
+    float edgeW = mix(0.011, 0.042, smoothstep(260.0, 1800.0, dist));
+    rockMask = smoothstep(0.40 - edgeW, 0.40 + edgeW, rockScore);
   }
 
-  // ---- Sculpted Wind-Carved Snow Ridges & Small Gullies Under the Jet (Point 5, video f0258, zero shimmer!) ----
+  // ---- Sculpted Wind-Carved Snow Drifts, Ridges & Small Gullies Under the Jet (visible IN SHADE & through speed blur!) ----
   vec3 snowN = n0;
   vec3 snowAlb = vec3(0.86, 0.89, 0.93);
   float sBroadW = 1.0 - smoothstep(250.0, 620.0, dist);
-  float sMesoW  = 1.0 - smoothstep(155.0, 480.0, dist);
-  float sFineW  = 1.0 - smoothstep(38.0, 145.0, dist);
+  float sMesoW  = 1.0 - smoothstep(145.0, 440.0, dist);
+  float sFineW  = 1.0 - smoothstep(35.0, 125.0, dist);
   if (rockMask < 0.98 && sBroadW > 0.005) {
-    // Broad organic wind-carved snow swells & shallow gullies fading out smoothly by ~600 m (matching video f0258, zero corduroy!)
+    // Broad 60-125 m & meso 24-46 m meandering snow drifts/gullies large enough to survive radial speed blur cleanly!
     mat2 wRot1 = mat2(0.76, 0.65, -0.65, 0.76);
-    mat2 wRot2 = mat2(0.92, 0.39, -0.39, 0.92); // rotated second octave breaks up parallel corduroy lines!
+    mat2 wRot2 = mat2(0.92, 0.39, -0.39, 0.92);
     vec2 wp1 = wRot1 * p;
     vec2 wp2 = wRot2 * p;
 
-    vec4 sBroad = texture(uRunSnow, wp1 / vec2(155.0, 88.0));
-    vec4 sMeso  = sMesoW > 0.01 ? texture(uRunSnow, wp2 / vec2(62.0, 34.0) + vec2(0.31, 0.19)) : vec4(0.5);
-    vec4 sFine  = sFineW > 0.01 ? texture(uRunSnow, wp1 / vec2(19.0, 10.5) + vec2(0.67, 0.43)) : vec4(0.5);
+    vec4 sBroad = texture(uRunSnow, wp1 / vec2(122.0, 66.0));
+    vec4 sMeso  = sMesoW > 0.01 ? texture(uRunSnow, wp2 / vec2(44.0, 24.0) + vec2(0.31, 0.19)) : vec4(0.5);
+    vec4 sFine  = sFineW > 0.01 ? texture(uRunSnow, wp1 / vec2(18.0, 10.0) + vec2(0.67, 0.43)) : vec4(0.5);
 
-    vec2 g1 = transpose(wRot1) * ((sBroad.xy - 0.5) * mix(0.32, 1.26, sBroadW) + (sFine.xy - 0.5) * 0.52 * sFineW);
-    vec2 g2 = transpose(wRot2) * ((sMeso.xy  - 0.5) * 1.08 * sMesoW);
+    vec2 g1 = transpose(wRot1) * ((sBroad.xy - 0.5) * mix(0.42, 1.56, sBroadW) + (sFine.xy - 0.5) * 0.56 * sFineW);
+    vec2 g2 = transpose(wRot2) * ((sMeso.xy  - 0.5) * 1.32 * sMesoW);
     vec2 sGradW = g1 + g2;
     snowN = normalize(vec3(n0.x + sGradW.x * n0.y, n0.y, n0.z + sGradW.y * n0.y));
 
-    // Rich sculpted sunlit wind-drift crests vs crisp cool glacial-blue shallow gullies (matching video f0258!)
-    float crestW = sBroad.a * 0.56 * sBroadW + sMeso.a * 0.44 * sMesoW;
-    float gullyW = (1.0 - smoothstep(0.16, 0.56, sBroad.b)) * 0.58 * sBroadW
-                 + (1.0 - smoothstep(0.18, 0.54, sMeso.b)) * 0.42 * sMesoW;
-    snowAlb *= 0.968 + 0.062 * crestW + (sFine.b - 0.5) * 0.030 * sFineW;
-    snowAlb = mix(snowAlb, snowAlb * vec3(0.84, 0.90, 0.99), clamp(gullyW * 0.50, 0.0, 0.46));
+    float snowDriftCrest = sBroad.a * 0.58 * sBroadW + sMeso.a * 0.42 * sMesoW;
+    float snowDriftGully = (1.0 - smoothstep(0.16, 0.58, sBroad.b)) * 0.60 * sBroadW
+                         + (1.0 - smoothstep(0.18, 0.56, sMeso.b)) * 0.40 * sMesoW;
+    // Mean-preserving crest/gully albedo contrast (neutral-cool troughs, bright wind-packed crests; never shifts mean shade bluer!)
+    snowAlb *= 0.975 + 0.095 * snowDriftCrest + (sFine.b - 0.5) * 0.036 * sFineW;
+    snowAlb = mix(snowAlb, snowAlb * vec3(0.79, 0.82, 0.88), clamp(snowDriftGully * 0.68, 0.0, 0.52));
   }
   vec3 rockN = normalize(vec3(n0.x + rockDN.x, max(0.05, n0.y + rockDN.y * 0.78), n0.z + rockDN.z));
 
@@ -511,11 +517,28 @@ void shadeAlpine(vec3 wp, vec3 n0, float cav, float sunSh, float skyAO, float dr
   float microSh = mix(1.0, smoothstep(-0.08, 0.22, dot(n0, uKeyDir)), 0.85);
   float sh = sunSh * microSh;
 
-  // Saturated steel-blue alpine sky ambient in shade (#313C54-#425778)
-  vec3 ambSky = atmoAmbient(N) * vec3(0.68, 0.94, 1.46) * skyAO;
-  vec3 bounce = rawKey * vec3(0.60, 0.86, 1.38) * (0.040 + 0.068 * (1.0 - skyAO)) * (1.0 - rockMask * 0.72);
+  // Grey-blue alpine shade, measured in the video (shaded snow about 82,102,134 on screen):
+  // - Shaded snow keeps the EXACT calibrated mean hue/luma while directional open-sky slope & macro gully curvature
+  //   give bold, unmistakable 3D drift/ridge/gully sculpting EVEN AT sh=0 AND through radial speed blur!
+  float aoEff = mix(0.46, 1.0, skyAO);
+  vec3 ambBase = atmoAmbient(N) * aoEff;
+  float snowShadeSculpt = 1.0;
+  if (rockMask < 0.98 && sh < 0.96) {
+    vec3 shadeSkyDir = vec3(-uKeyDir.z * 0.59 + uKeyDir.x * 0.29, 0.77, uKeyDir.x * 0.59 + uKeyDir.z * 0.29);
+    float snowShadeSlope = dot(snowN, shadeSkyDir) - 0.77;
+    snowShadeSculpt = clamp(1.0 + snowShadeSlope * mix(1.18, 0.25, sh), 0.72, 1.32)
+                    * clamp(1.0 + (cav - 0.50) * mix(1.22, 0.32, sh), 0.78, 1.26);
+  }
+  vec3 ambSnow = ambBase * vec3(0.53, 0.52, 0.66) * snowShadeSculpt;
+  vec3 ambRock = ambBase * vec3(0.62, 0.69, 0.88);
+  vec3 ambSky = mix(ambSnow, ambRock, rockMask);
+  // Upward cool sky+snow bounce off the valley floor illuminates shaded steep rock faces cleanly
+  float bounceScale = mix(0.022 + 0.036 * (1.0 - skyAO), (0.042 + 0.068 * (1.0 - skyAO)) * (1.0 + 0.45 * (1.0 - sh)), rockMask);
+  vec3 bounce = rawKey * vec3(0.51, 0.51, 0.66) * bounceScale * mix(snowShadeSculpt, 1.0, rockMask);
+  // Subtle blue skylight fill on steep shaded rock facets so valley walls stay crisp & sculptural (zero black crush)
+  vec3 rockShadeFill = vec3(0.011, 0.014, 0.021) * rockMask * (1.0 - sh * 0.80) * aoEff;
 
-  col = alb * (key * (litDiff * sh) + ambSky + bounce);
+  col = alb * (key * (litDiff * sh) + ambSky + bounce) + rockShadeFill;
 
   // ---- Snow Specular Sheen + Crisp Ice Crystal Sparkle at 10 m ----
   float snowW = 1.0 - rockMask;
@@ -665,9 +688,9 @@ void main() {
   vec3 rockAlb = mix(vec3(0.062, 0.064, 0.072), vec3(0.186, 0.174, 0.163), smoothstep(0.14, 0.86, rTex.a * 0.62 + strata * 0.38));
   rockAlb *= (0.80 + 0.34 * rTex.b) * (1.0 - seam * 0.34);
 
-  // Crisp snow draping tilted upper slab slopes & leeward shoulders (ZERO round dome cap!)
-  float snowNoise = (rTex.b - 0.5) * 0.24 + (rTex.a - 0.5) * 0.14;
-  float snowCap = smoothstep(0.70, 0.78, n0.y + snowNoise);
+  // Crisp snow draping only the flattest upper boulder tops so single dark rocks stand out boldly on shaded snow!
+  float snowNoise = (rTex.b - 0.5) * 0.22 + (rTex.a - 0.5) * 0.14;
+  float snowCap = smoothstep(0.80, 0.88, n0.y + snowNoise);
   vec3 snowAlb = vec3(0.86, 0.89, 0.93);
 
   float baseAO = mix(0.66, 1.0, smoothstep(-0.35, 0.28, vObj.y));
@@ -679,10 +702,12 @@ void main() {
   float ndl = max(dot(N, uKeyDir), 0.0);
   float litDiff = mix(ndl, pow(ndl, 0.80) * 1.18, snowCap);
   float sh = Lt.r * smoothstep(-0.06, 0.18, dot(n0, uKeyDir));
-  vec3 amb = atmoAmbient(N) * vec3(0.68, 0.94, 1.46) * Lt.g * baseAO;
-  vec3 bounce = rawKey * vec3(0.60, 0.86, 1.38) * 0.048;
+  vec3 ambBase = atmoAmbient(N) * Lt.g * baseAO;
+  vec3 amb = ambBase * mix(vec3(0.58, 0.65, 0.84), vec3(0.53, 0.52, 0.66), snowCap);
+  vec3 bounce = rawKey * vec3(0.51, 0.51, 0.66) * mix(0.046, 0.026, snowCap);
+  vec3 shadeFill = vec3(0.008, 0.011, 0.018) * (1.0 - snowCap) * (1.0 - sh * 0.80) * baseAO;
 
-  vec3 col = alb * (key * (litDiff * sh) + amb + bounce);
+  vec3 col = alb * (key * (litDiff * sh) + amb + bounce) + shadeFill;
   col = atmoApply(col, vW);
   if (dist > 700.0) {
     float midHaze = (1.0 - exp(-(dist - 700.0) * 0.00014)) * 0.48;
@@ -730,43 +755,44 @@ void main() {
   vec2 uvFace = mix(vW.xy, vW.zy, wx);
   vec2 uvTop = vW.xz;
 
-  vec4 rBlock = texture(uRunRock, uvFace / vec2(96.0, 72.0));
-  if (topW > 0.12) rBlock = mix(rBlock, texture(uRunRock, uvTop / 78.0 + 0.19), topW);
+  vec4 rBlock = texture(uRunRock, uvFace / vec2(118.0, 84.0));
+  if (topW > 0.12) rBlock = mix(rBlock, texture(uRunRock, uvTop / 86.0 + 0.19), topW);
   float nearW  = 1.0 - smoothstep(220.0, 700.0, dist);
   float microW = 1.0 - smoothstep(85.0, 230.0, dist);
-  vec4 rNear  = nearW  > 0.01 ? texture(uRunRock, uvFace / vec2(26.0, 19.0) + 0.27) : vec4(0.5);
-  vec4 rMicro = microW > 0.01 ? texture(uRunRock, uvFace / vec2(9.2, 6.8) + 0.61) : vec4(0.5);
+  vec4 rNear  = nearW  > 0.01 ? texture(uRunRock, uvFace / vec2(33.0, 24.0) + 0.27) : vec4(0.5);
+  vec4 rMicro = microW > 0.01 ? texture(uRunRock, uvFace / vec2(10.8, 7.9) + 0.61) : vec4(0.5);
   vec4 rDrift = uHasTD > 0.5 ? texture(uTD, vec3(uvTop / 76.0 + 0.14, 0.0)) : vec4(0.5);
 
-  // Crisp horizontally-layered bedding & fractured block contrast (warm-grey alpine granite matching mountains!)
-  float sy = dot(vW, vec3(0.07, 0.24, -0.05)) + (rBlock.b - 0.5) * 3.2;
-  float strata = sin(sy + rNear.b * 1.4 * nearW) * 0.5 + 0.5;
-  float facetTone = smoothstep(0.14, 0.86, rBlock.a * 0.62 + strata * 0.38);
+  bool isCliff = vRock.w < 0.0;
+  float vAO = abs(vRock.w);
 
-  vec3 rockDark = vec3(0.068, 0.070, 0.079);
-  vec3 rockMid  = vec3(0.162, 0.153, 0.146);
-  vec3 rockWarm = vec3(0.244, 0.226, 0.210);
+  // Aperiodic slanted strata & vertical fractures (ZERO regular horizontal sine stripes on cliffs!)
+  float facetTone = smoothstep(0.14, 0.86, rBlock.a * 0.62 + rBlock.b * 0.38);
+
+  vec3 rockDark = isCliff ? vec3(0.046, 0.046, 0.054) : vec3(0.088, 0.092, 0.108);
+  vec3 rockMid  = isCliff ? vec3(0.146, 0.138, 0.132) : vec3(0.168, 0.162, 0.162);
+  vec3 rockWarm = isCliff ? vec3(0.258, 0.238, 0.214) : vec3(0.240, 0.224, 0.208);
   vec3 rockAlb = mix(rockDark, rockMid, smoothstep(0.14, 0.86, facetTone * 0.60 + rBlock.b * 0.40));
-  rockAlb = mix(rockAlb, rockWarm, smoothstep(0.46, 0.84, facetTone) * 0.46);
-  rockAlb *= vRock.z * mix(0.80, 1.16, rBlock.a);
-  rockAlb *= mix(1.0, 0.70 + 0.56 * smoothstep(0.14, 0.86, rNear.a * 0.62 + rNear.b * 0.38), nearW);
-  rockAlb *= mix(1.0, 0.78 + 0.38 * smoothstep(0.18, 0.82, rMicro.a * 0.55 + rMicro.b * 0.45), microW);
+  rockAlb = mix(rockAlb, rockWarm, smoothstep(0.42, 0.84, facetTone) * (isCliff ? 0.56 : 0.44));
+  rockAlb *= vRock.z * mix(isCliff ? 0.66 : 0.82, isCliff ? 1.24 : 1.16, rBlock.a);
+  rockAlb *= mix(1.0, (isCliff ? 0.56 : 0.74) + (isCliff ? 0.74 : 0.50) * smoothstep(0.14, 0.86, rNear.a * 0.62 + rNear.b * 0.38), nearW);
+  rockAlb *= mix(1.0, (isCliff ? 0.66 : 0.80) + (isCliff ? 0.52 : 0.34) * smoothstep(0.16, 0.84, rMicro.a * 0.55 + rMicro.b * 0.45), microW);
 
   // Crisp multi-scale triplanar rock normals preserving flat geometric facets while adding close fracture relief
-  vec2 dR = (rBlock.xy - 0.5) * 0.85 + (rNear.xy - 0.5) * 1.38 * nearW + (rMicro.xy - 0.5) * 0.96 * microW;
+  vec2 dR = (rBlock.xy - 0.5) * (isCliff ? 1.28 : 0.85) + (rNear.xy - 0.5) * (isCliff ? 1.85 : 1.38) * nearW + (rMicro.xy - 0.5) * 1.15 * microW;
   vec3 dn = mix(mix(vec3(dR.x, dR.y * 0.78, 0.0), vec3(0.0, dR.y * 0.78, dR.x), wx), vec3(dR.x * 0.45, 0.0, dR.y * 0.45), topW);
   vec3 rockN = normalize(n0 + dn);
 
   // SHARP irregular snow driven by explicit ledge/snow-drape control (vRock.y in [-1..+1]):
-  // vRock.y < 0 suppresses snow (e.g. bare fractured rock crests so boulders NEVER get a round igloo snow cap!);
+  // vRock.y < 0 suppresses snow (e.g. bare fractured rock crests so boulders & cliffs NEVER get a round snow cap!);
   // vRock.y > 0 traps crisp snow on stepped spire shoulders, tilted bedding shelves & leeward snow-draped flanks!
   float snowBreak = (rDrift.r - 0.5) * 0.28 + (rNear.b - 0.5) * 0.22 * nearW + (rBlock.b - 0.5) * 0.16;
   float edgeW = mix(0.015, 0.046, smoothstep(220.0, 1400.0, dist));
   float allowCap = smoothstep(-0.35, 0.15, vRock.y); // negative vRock.y cleanly strips snow off bare sharp granite crowns!
   float ledgeScore = n0.y * 0.48 * allowCap + rockN.y * 0.12 * allowCap + max(0.0, vRock.y) * 0.72 + snowBreak;
   float ledgeMask = smoothstep(0.64 - edgeW, 0.64 + edgeW, ledgeScore) * smoothstep(-0.08, 0.24, n0.y + max(0.0, vRock.y) * 0.55) * allowCap;
-  // Crisp irregular snow apron hugging rock feet where they meet the snow floor
-  float baseDrift = smoothstep(0.76, 0.56, vRock.w) * smoothstep(0.22, 0.02, vRock.x) * smoothstep(-0.22, 0.22, n0.y + snowBreak * 0.65);
+  // Crisp irregular snow apron hugging rock feet where they meet the snow floor (disabled on sheer dark cliff walls)
+  float baseDrift = isCliff ? 0.0 : (smoothstep(0.76, 0.56, vAO) * smoothstep(0.22, 0.02, vRock.x) * smoothstep(-0.22, 0.22, n0.y + snowBreak * 0.65));
   float snowMask = clamp(max(ledgeMask, baseDrift * 0.96), 0.0, 1.0);
   vec3 snowAlb = vec3(0.86, 0.89, 0.93) * (0.96 + 0.06 * (rDrift.b - 0.5));
 
@@ -776,13 +802,21 @@ void main() {
   vec3 key = rawKey * vec3(0.95, 1.00, 1.08) * cloudShadow(vW);
   float ndl = max(dot(N, uKeyDir), 0.0);
   float litDiff = mix(ndl, pow(ndl, 0.80) * 1.18, snowMask);
-  float groundSh = mix(Lt.r, 1.0, smoothstep(0.04, 0.28, vRock.x));
-  // Soft grazing wrap on flat fractured granite planes so sunlit oblique faces read warm stone instead of flat black!
-  float sh = groundSh * smoothstep(-0.16, 0.14, dot(n0, uKeyDir));
-  vec3 amb = atmoAmbient(N) * vec3(0.70, 0.95, 1.44) * mix(Lt.g, 1.0, vRock.x * 0.42) * vRock.w;
-  vec3 bounce = rawKey * vec3(0.66, 0.88, 1.32) * (0.068 + 0.028 * snowMask);
+  // Preserve real mountain shadow Lt.r on tall cliffs; upper sun-facing ledges catch weathered alpine sun while lower tiers & undercuts stay dark broken rock in shade!
+  float groundSh = isCliff
+    ? mix(Lt.r, 1.0, smoothstep(0.50, 0.88, vRock.x))
+    : mix(Lt.r, 1.0, smoothstep(0.04, 0.28, vRock.x));
+  float wrapK = isCliff ? smoothstep(0.02, 0.34, dot(n0, uKeyDir)) : smoothstep(-0.16, 0.14, dot(n0, uKeyDir));
+  float cliffSelfSh = isCliff ? smoothstep(-0.16, 0.24, n0.y + 0.08) * smoothstep(0.32, 0.80, vAO) : 1.0;
+  float sh = groundSh * wrapK * cliffSelfSh;
+  float cliffSkyGrad = isCliff ? mix(0.62, 1.36, clamp(N.y * 0.55 + 0.48 + dot(N.xz, vec2(0.50, -0.30)) * 0.32, 0.0, 1.0)) : 1.0;
+  vec3 ambBase = atmoAmbient(N) * mix(mix(0.48, 1.0, Lt.g), 1.0, vRock.x * (isCliff ? 0.30 : 0.42)) * vAO * cliffSkyGrad;
+  vec3 rockAmbTint = isCliff ? vec3(0.60, 0.66, 0.84) : vec3(0.65, 0.73, 0.95);
+  vec3 amb = ambBase * mix(rockAmbTint, vec3(0.53, 0.52, 0.66), snowMask);
+  vec3 bounce = rawKey * vec3(0.53, 0.54, 0.70) * mix(isCliff ? 0.046 : 0.056, 0.028, snowMask) * (isCliff ? vAO : 1.0);
+  vec3 rockShadeFill = (isCliff ? vec3(0.006, 0.009, 0.015) : vec3(0.010, 0.014, 0.023)) * (1.0 - snowMask) * (1.0 - sh * 0.80) * vAO;
 
-  vec3 col = alb * (key * (litDiff * sh) + amb + bounce);
+  vec3 col = alb * (key * (litDiff * sh) + amb + bounce) + rockShadeFill;
   if (snowMask > 0.08) {
     vec3 H = normalize(V + uKeyDir);
     col += key * pow(max(dot(N, H), 0.0), 28.0) * 0.11 * sh * snowMask;
@@ -803,9 +837,9 @@ void main() {
 }
 `;
 
-// ---- Build Seamless Far Ring of Alpine Ranges (6.1 km -> 58 km) ----
+// ---- Build Seamless Far Ring of Towering Jagged Alpine Ranges (6.1 km -> 58 km) ----
 function buildFarRing(heights, sunDir) {
-  const SEGS = 192, RINGS = 44;
+  const SEGS = 320, RINGS = 60;
   const pos = new Float32Array((RINGS + 1) * (SEGS + 1) * 3);
   const nrm = new Float32Array((RINGS + 1) * (SEGS + 1) * 3);
   const info = new Float32Array((RINGS + 1) * (SEGS + 1) * 3);
@@ -825,11 +859,11 @@ function buildFarRing(heights, sunDir) {
     return (a + (b - a) * u) + ((c + (d - c) * u) - (a + (b - a) * u)) * v;
   };
   const ridge = (x, z) => {
-    let s = 0, a = 0.55, w = 1.0;
+    let s = 0, a = 0.56, w = 1.0;
     for (let i = 0; i < 4; i++) {
       let n = 1.0 - Math.abs(vn(x, z) * 2 - 1);
       n = n * n * w;
-      w = Math.min(1, Math.max(0.2, n * 1.6));
+      w = Math.min(1, Math.max(0.18, n * 1.65));
       s += n * a;
       const nx = x * 1.75 - z * 1.05, nz = x * 1.05 + z * 1.75;
       x = nx + 17.3; z = nz - 11.7; a *= 0.48;
@@ -837,18 +871,75 @@ function buildFarRing(heights, sunDir) {
     return s;
   };
 
+  // Discrete towering pyramidal alpine horn peaks distributed around the 360-deg far horizon (10..26 km),
+  // giving several bold, distinct, sharp peaks on every skyline — especially across the northern finish range!
+  const farPeaks = [];
+  let pSeed = 918273;
+  const prnd = () => (pSeed = (pSeed * 16807) % 2147483647) / 2147483647;
+  const nHorns = 44;
+  for (let i = 0; i < nHorns; i++) {
+    const ang = (i / nHorns) * Math.PI * 2 + (prnd() - 0.5) * 0.11;
+    // Keep the close eastern sun-disc ray (ang ~ -0.17 rad = ENE) slightly further back so sun stays clear
+    const sunDot = Math.cos(ang) * sunDir.x + Math.sin(ang) * sunDir.z;
+    const tier = i & 1;
+    const distR = tier === 0
+      ? (10200 + prnd() * 5200 + (sunDot > 0.7 ? 3200 : 0))
+      : (16800 + prnd() * 9500);
+    const rad = (tier === 0 ? 2300 : 3400) + prnd() * 1900;
+    // Dramatic sharp Alps heights (2100..3600 m) -> subtends 7..11 deg elevation on the finish skyline!
+    const hPeak = (tier === 0 ? 1950 : 2550) + prnd() * (tier === 0 ? 950 : 1250);
+    const rAng = ang + Math.PI * 0.5 + (prnd() - 0.5) * 0.9;
+    farPeaks.push({
+      x: Math.cos(ang) * distR,
+      z: Math.sin(ang) * distR,
+      r: rad,
+      h: sunDot > 0.78 ? Math.min(hPeak, 2350) : hPeak,
+      ax: Math.cos(rAng), az: Math.sin(rAng),
+      stretch: 1.35 + prnd() * 0.85,
+      ph: prnd() * 10.0,
+    });
+  }
+  // Ensure 6 distinct sharp signature alpine horns directly across the northern finish horizon (z = -9..-20 km, x = -2.5..+10.5 km)
+  const northHorns = [
+    { x: -1600, z: -11800, r: 2600, h: 2550, ax: 0.92, az:  0.38, stretch: 1.45, ph: 1.1 },
+    { x:  1400, z: -10800, r: 2400, h: 2420, ax: 0.85, az: -0.52, stretch: 1.40, ph: 2.7 },
+    { x:  3800, z: -11600, r: 2550, h: 2680, ax: 0.95, az:  0.30, stretch: 1.50, ph: 4.3 },
+    { x:  6400, z: -12400, r: 2700, h: 2780, ax: 0.80, az: -0.60, stretch: 1.55, ph: 5.9 },
+    { x:  9200, z: -11500, r: 2600, h: 2480, ax: 0.74, az:  0.67, stretch: 1.45, ph: 7.4 },
+    { x:  4900, z: -18200, r: 3900, h: 3550, ax: 0.96, az: -0.28, stretch: 1.60, ph: 9.2 },
+    { x:   400, z: -17600, r: 3700, h: 3320, ax: 0.88, az:  0.47, stretch: 1.55, ph: 3.5 },
+  ];
+  for (const nh of northHorns) farPeaks.push(nh);
+
   const farH = (x, z, ringT) => {
     const hEdge = heights.heightAt(x, z);
     if (ringT <= 0.001) return hEdge - 1.5;
     const r = Math.hypot(x, z);
-    const blend = Math.min(1, ringT * 3.5);
+    const blend = Math.min(1, ringT * 5.2);
     const smoothB = blend * blend * (3 - 2 * blend);
-    const rangeWave = 0.55 + 0.45 * Math.sin(r * 0.00048 + vn(x * 0.00011, z * 0.00011) * 4.2);
-    const peaks = ridge(x * 0.00016 + 2.1, z * 0.00016 - 3.7);
-    const teeth = ridge(x * 0.00042 - 5.4, z * 0.00042 + 1.9);
+    const rangeWave = 0.52 + 0.48 * Math.sin(r * 0.00052 + vn(x * 0.00012, z * 0.00012) * 4.4);
+    const peaks = ridge(x * 0.00018 + 2.1, z * 0.00018 - 3.7);
+    const teeth = ridge(x * 0.00052 - 5.4, z * 0.00052 + 1.9);
     const taper = 1.0 - Math.pow(Math.max(0, (r - 34000) / 24000), 1.6);
     const base = heights.minH;
-    const farElev = base + (peaks * 1650 + teeth * 540) * rangeWave * Math.max(0.04, taper);
+    let farElev = base + (Math.pow(peaks, 1.32) * 2050 + teeth * 760) * rangeWave * Math.max(0.04, taper);
+
+    // Sharp faceted pyramidal horns rising cleanly into distinct serrated peaks with deep V-cols!
+    for (let k = 0; k < farPeaks.length; k++) {
+      const pk = farPeaks[k];
+      const dx = x - pk.x, dz = z - pk.z;
+      const maxR = pk.r * pk.stretch;
+      if (dx > maxR || dx < -maxR || dz > maxR || dz < -maxR) continue;
+      const u = Math.abs(dx * pk.ax + dz * pk.az) / pk.stretch;
+      const v = Math.abs(-dx * pk.az + dz * pk.ax);
+      const d = (Math.hypot(u, v) * 0.38 + Math.max(u * 0.78 + v * 0.62, v * 1.08 + u * 0.30) * 0.62) / pk.r;
+      if (d >= 1.0) continue;
+      const t = 1.0 - d;
+      const spine = 0.78 + 0.30 * (1.0 - Math.abs(vn(x * 0.00085 + pk.ph, z * 0.00085 - pk.ph) * 2 - 1));
+      const hHorn = base + pk.h * t * (0.68 + 0.32 * t) * spine;
+      if (hHorn > farElev) farElev = hHorn;
+    }
+
     return hEdge * (1 - smoothB) + farElev * smoothB;
   };
 
@@ -1157,7 +1248,215 @@ export function buildLandmarkRocks(course, heights) {
     const [w, h] = lm.size || [40, 60, 40];
     const triStart = outPos.length / 9;
 
-    if (type === 'spire') {
+    if (lm.solid && lm.solids && lm.solids.length > 0) {
+      // SHARED MULTI-SOLID CHISELED ALPINE FANG MESH (reads the EXACT SAME lm.solids array as collide.js!):
+      // Every flat-faced convex block & leaning tapered capsule is drawn as crisp angular fractured granite with
+      // bold sloping snow-capped roofs (v_mono.png!), staying strictly within [0.05..1.85 m] of the combined solids!
+      const topY = p.y + h + 3.0;
+      const hash3 = (x, y, z) => {
+        const s = Math.sin(x * 0.173 + y * 0.241 - z * 0.197) * 43758.5453;
+        return s - Math.floor(s);
+      };
+      // Helper: exact SDF of one solid for tight outward relief clamping
+      const solidDist = (sl, x, y, z) => {
+        if (sl.kind === 'block') {
+          const pl = sl.planes; let md = -1e9;
+          for (let i = 0; i < pl.length; i += 4) {
+            const d = pl[i] * x + pl[i + 1] * y + pl[i + 2] * z - pl[i + 3];
+            if (d > md) md = d;
+          }
+          return md;
+        }
+        if (sl.kind === 'taper') {
+          const bax = sl.bx - sl.ax, bay = sl.by - sl.ay, baz = sl.bz - sl.az;
+          const l2 = bax * bax + bay * bay + baz * baz, rr = sl.ra - sl.rb, a2 = Math.max(1e-6, l2 - rr * rr);
+          const pax = x - sl.ax, pay = y - sl.ay, paz = z - sl.az;
+          const py = pax * bax + pay * bay + paz * baz, pz = py - l2;
+          const qx = pax * l2 - bax * py, qy = pay * l2 - bay * py, qz = paz * l2 - baz * py;
+          const x2 = qx * qx + qy * qy + qz * qz;
+          const kk = (rr < 0 ? -1 : 1) * rr * rr * x2;
+          if ((pz < 0 ? -1 : 1) * a2 * pz * pz * l2 > kk) return Math.hypot(x - sl.bx, y - sl.by, z - sl.bz) - sl.rb;
+          if ((py < 0 ? -1 : 1) * a2 * py * py * l2 < kk) return Math.hypot(pax, pay, paz) - sl.ra;
+          return (Math.sqrt(x2 * a2 / l2) + py * rr) / l2 - sl.ra;
+        }
+        const ex = sl.bx - sl.ax, ey = sl.by - sl.ay, ez = sl.bz - sl.az, l2 = ex * ex + ey * ey + ez * ez;
+        let t = l2 > 0 ? ((x - sl.ax) * ex + (y - sl.ay) * ey + (z - sl.az) * ez) / l2 : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        return Math.hypot(x - sl.ax - ex * t, y - sl.ay - ey * t, z - sl.az - ez * t) - sl.r;
+      };
+
+      for (let si = 0; si < lm.solids.length; si++) {
+        const sl = lm.solids[si];
+        const pieceTint = 0.86 + 0.24 * rnd();
+
+        if (sl.kind === 'block') {
+          // Draw each flat face of the convex polyhedron with multi-tier chiseled granite facets (0.14..1.45 m outward)
+          // so large cliff faces break into rugged fractured alpine rock (zero sterile flat low-poly panels!)
+          // while strictly covering every solid face and staying well below <= 1.85 m outside!
+          for (let fi = 0; fi < sl.faces.length; fi++) {
+            const fc = sl.faces[fi];
+            const [fnx, fny, fnz] = fc.n;
+            if (fny < -0.92) continue; // skip underground bottom cap
+            const pts = fc.pts;
+            const nPts = pts.length;
+            const pad = 0.26;
+            const ePts = [];
+            let cx = 0, cy = 0, cz = 0;
+            for (let k = 0; k < nPts; k++) {
+              const pt = [pts[k][0] + fnx * pad, pts[k][1] + fny * pad, pts[k][2] + fnz * pad];
+              ePts.push(pt);
+              cx += pt[0]; cy += pt[1]; cz += pt[2];
+            }
+            cx /= nPts; cy /= nPts; cz /= nPts;
+
+            // Natural alpine snow cap on sloped upper roofs & benches (fny > 0.30); bare dark slate on sheer cliffs!
+            const isSnowSlope = fny > 0.30;
+            const baseLedge = isSnowSlope ? (0.45 + 0.55 * sm(0.30, 0.62, fny)) : -0.75;
+            const faceTint = pieceTint * (0.86 + 0.26 * hash3(cx, cy, cz));
+
+            let maxSpan = 0;
+            for (let k = 0; k < nPts; k++) {
+              const d = Math.hypot(ePts[k][0] - cx, ePts[k][1] - cy, ePts[k][2] - cz);
+              if (d > maxSpan) maxSpan = d;
+            }
+            if (maxSpan > 4.5) {
+              // Build outer subdivided ring (subdividing edges > 9 m with crisp rocky outward ridge offset)
+              const outerRing = [];
+              for (let k = 0; k < nPts; k++) {
+                const a = ePts[k], b = ePts[(k + 1) % nPts];
+                outerRing.push(a);
+                const elen = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+                const nSub = elen > 20.0 ? 3 : elen > 9.5 ? 2 : 1;
+                for (let s = 1; s < nSub; s++) {
+                  const t = s / nSub;
+                  const mx = a[0] + (b[0] - a[0]) * t;
+                  const my = a[1] + (b[1] - a[1]) * t;
+                  const mz = a[2] + (b[2] - a[2]) * t;
+                  const push = 0.18 + 0.55 * hash3(mx * 0.7, my * 0.7, mz * 0.7);
+                  outerRing.push([mx + fnx * push, my + fny * push, mz + fnz * push]);
+                }
+              }
+              // Inner chiseled rock ridge ring + offset center crag apex (breaks large planes into angular facets!)
+              const innerRing = [];
+              const mLen = outerRing.length;
+              const centerPush = Math.min(1.12, 0.28 + maxSpan * 0.040) * (0.55 + 0.45 * hash3(cx + 3.1, cy - 1.7, cz + 2.3));
+              const center = [cx + fnx * centerPush, cy + fny * centerPush, cz + fnz * centerPush];
+              if (maxSpan > 11.0) {
+                for (let k = 0; k < mLen; k++) {
+                  const q = outerRing[k];
+                  const ix = cx + (q[0] - cx) * 0.52, iy = cy + (q[1] - cy) * 0.52, iz = cz + (q[2] - cz) * 0.52;
+                  const ipush = 0.22 + 0.85 * hash3(ix * 0.8 + 1.3, iy * 0.8 - 2.1, iz * 0.8 + 0.7);
+                  innerRing.push([ix + fnx * ipush, iy + fny * ipush, iz + fnz * ipush]);
+                }
+                for (let k = 0; k < mLen; k++) {
+                  const nk = (k + 1) % mLen;
+                  const subTint = faceTint * (0.88 + 0.22 * ((k * 5 + fi) % 3) / 2);
+                  appendFlatQuad(outerRing[k], outerRing[nk], innerRing[nk], innerRing[k], p.y, topY, baseLedge, subTint, 1.0);
+                  appendFlatTri(innerRing[k], innerRing[nk], center, p.y, topY, baseLedge, subTint * 1.04, 1.0);
+                }
+              } else {
+                for (let k = 0; k < mLen; k++) {
+                  const nk = (k + 1) % mLen;
+                  const subTint = faceTint * (0.90 + 0.18 * (k & 1));
+                  appendFlatTri(outerRing[k], outerRing[nk], center, p.y, topY, baseLedge, subTint, 1.0);
+                }
+              }
+            } else {
+              for (let k = 1; k < nPts - 1; k++) {
+                appendFlatTri(ePts[0], ePts[k], ePts[k + 1], p.y, topY, baseLedge, faceTint, 1.0);
+              }
+            }
+          }
+        } else {
+          // Leaning tapered capsule ('taper') or 'capsule': angular chiseled 9-sided rock column + faceted end caps
+          // Strictly covers the solid (>= 0.08 m outside) while staying well under <= 1.65 m outside!
+          const isTaper = sl.kind === 'taper';
+          const ra = isTaper ? sl.ra : sl.r, rb = isTaper ? sl.rb : sl.r;
+          const ax = sl.ax, ay = sl.ay, az = sl.az, bx = sl.bx, by = sl.by, bz = sl.bz;
+          const dx = bx - ax, dy = by - ay, dz = bz - az;
+          const len = Math.hypot(dx, dy, dz) || 1;
+          const ux = dx / len, uy = dy / len, uz = dz / len;
+          // Orthonormal basis (vx,vy,vz) and (wx,wy,wz) perpendicular to axis u (with v x w = +u)
+          let vx, vy, vz;
+          if (Math.abs(uy) < 0.9) { vx = -uz; vy = 0; vz = ux; }
+          else { vx = 1; vy = 0; vz = 0; }
+          const vl = Math.hypot(vx, vy, vz) || 1; vx /= vl; vy /= vl; vz /= vl;
+          const wx = uy * vz - uz * vy, wy = uz * vx - ux * vz, wz = ux * vy - uy * vx;
+
+          const maxR = Math.max(ra, rb);
+          const nSeg = maxR > 10 ? 10 : 8;
+          // Circumscribed polygon radius ensures EVERY edge midpoint stays strictly outside the circular cross-section!
+          const sec = 1 / Math.cos(Math.PI / nSeg);
+          const rr = ra - rb;
+          const sinA = Math.max(-0.92, Math.min(0.92, rr / len));
+          const cosA = Math.sqrt(Math.max(0.05, 1 - sinA * sinA));
+          const rot0 = rnd() * 6.283;
+
+          // Build 5 rings from bottom cap through shaft to top cap covering both spheres + tapered mantle tightly!
+          const rings = [];
+          const ringDefs = [
+            { c: [ax, ay, az], rad: ra, latOff: -ra * 0.72, rMul: Math.sqrt(1 - 0.72 * 0.72) },
+            { c: [ax, ay, az], rad: ra, latOff: ra * sinA,  rMul: cosA },
+            { c: [(ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5], rad: (ra + rb) * 0.5, latOff: ((ra + rb) * 0.5) * sinA, rMul: cosA },
+            { c: [bx, by, bz], rad: rb, latOff: rb * sinA,  rMul: cosA },
+            { c: [bx, by, bz], rad: rb, latOff: rb * 0.78,  rMul: Math.sqrt(1 - 0.78 * 0.78) },
+          ];
+          for (let ri = 0; ri < ringDefs.length; ri++) {
+            const rd = ringDefs[ri];
+            const ring = [];
+            for (let i = 0; i < nSeg; i++) {
+              const ang = (i / nSeg) * Math.PI * 2 + rot0 + (ri & 1 ? 0.08 : -0.06);
+              const ca = Math.cos(ang), sa = Math.sin(ang);
+              const extra = 0.14 + Math.min(0.45, rd.rad * 0.04) * (0.4 + 0.6 * ((i * 7 + ri * 3) % 5) / 4);
+              const rrRing = rd.rad * rd.rMul * sec + extra;
+              const along = rd.latOff + (ri === 4 ? 0.25 : ri === 0 ? -0.25 : 0);
+              const pt = [
+                rd.c[0] + ux * along + (vx * ca + wx * sa) * rrRing,
+                rd.c[1] + uy * along + (vy * ca + wy * sa) * rrRing,
+                rd.c[2] + uz * along + (vz * ca + wz * sa) * rrRing,
+              ];
+              // Clamp tightly to [0.06, 1.75] of this solid's exact SDF
+              const dNow = solidDist(sl, pt[0], pt[1], pt[2]);
+              if (dNow > 1.72) {
+                const pull = (dNow - 1.55) / Math.max(rrRing, 1);
+                pt[0] -= (vx * ca + wx * sa) * rrRing * pull;
+                pt[1] -= (vy * ca + wy * sa) * rrRing * pull;
+                pt[2] -= (vz * ca + wz * sa) * rrRing * pull;
+              }
+              ring.push(pt);
+            }
+            rings.push(ring);
+          }
+          const topApex = [bx + ux * (rb + 0.42), by + uy * (rb + 0.42), bz + uz * (rb + 0.42)];
+          const botApex = [ax - ux * (ra + 0.30), ay - uy * (ra + 0.30), az - uz * (ra + 0.30)];
+
+          for (let ri = 0; ri < rings.length - 1; ri++) {
+            const r0 = rings[ri], r1 = rings[ri + 1];
+            for (let i = 0; i < nSeg; i++) {
+              const ni = (i + 1) % nSeg;
+              const a = r0[i], b = r0[ni], c = r1[ni], d = r1[i];
+              // Outward normal check via cross product
+              const e1x = b[0] - a[0], e1y = b[1] - a[1], e1z = b[2] - a[2];
+              const e2x = c[0] - a[0], e2y = c[1] - a[1], e2z = c[2] - a[2];
+              const fnx = e1y * e2z - e1z * e2y, fny = e1z * e2x - e1x * e2z, fnz = e1x * e2y - e1y * e2x;
+              const fl = Math.hypot(fnx, fny, fnz) || 1;
+              const ny = fny / fl;
+              const lh = ny > 0.38 ? (0.45 + 0.55 * sm(0.38, 0.72, ny)) : -0.72;
+              const fTint = pieceTint * ((i & 1) ? 1.14 : 0.84);
+              // (v x w = +u): ring winds CCW looking from +u, so (a, b, c, d) faces OUTWARD!
+              appendFlatQuad(a, b, c, d, p.y, topY, lh, fTint, 1.0);
+            }
+          }
+          const topRing = rings[rings.length - 1], botRing = rings[0];
+          for (let i = 0; i < nSeg; i++) {
+            const ni = (i + 1) % nSeg;
+            appendFlatTri(topRing[i], topRing[ni], topApex, p.y, topY, 0.85, pieceTint * 1.05, 1.0);
+            appendFlatTri(botRing[ni], botRing[i], botApex, p.y, topY, -0.8, pieceTint * 0.72, 0.75);
+          }
+        }
+      }
+
+    } else if (type === 'spire') {
       // BROKEN GRANITE TOWER (Point 2): 100% flat-faceted asymmetric leaning granite monolith columns
       // with tight angular chords (max 0.36 rad -> ZERO smooth cone core poking through!), deep shadowed vertical cracks,
       // angled East-Southeast sunlit vs shaded granite facets, crisp stepped snowy shoulders & diagonal snow chutes,
@@ -1518,92 +1817,198 @@ export function buildLandmarkRocks(course, heights) {
       }
 
     } else if (type === 'cliff' && lm.s0 !== undefined && lm.s1 !== undefined) {
-      // MONOLITHIC APERIODIC FRACTURED GRANITE CLIFF WALL (Point 6: completely abolishes the comb pattern after the lake!)
-      // 4 massive asymmetric broad rock headlands of wildly varied width/height/lean separated by wide diagonal snow chutes
-      // and broken mid-wall snowy benches (matches video f0106 & f0080!).
+      // ORGANICALLY FRACTURED, STEPPED, LAYERED DARK GRANITE CLIFF MASSIF (video f0095..f0118):
+      // Continuous multi-strata fractured rock face with explicit 3D overhanging strata steps, deep dark
+      // horizontal/slanted bedding cracks, diagonal vertical fault fissures, and a razor-hard jagged dark rock
+      // skyline edge cutting straight against open blue sky (ZERO smooth rounded slab, ZERO Lego box gaps!).
+      // Backed tightly by heights.js 3d-b so off-corridor ground & heightAt agree solidly with zero hollow gap!
       const len = course.delta(lm.s0, lm.s1);
       if (len <= 0) continue;
       const side = lm.side || 1;
       const off = lm.offset ?? 12;
       const cW = w || 110, cH = h || 300;
-      const cols = Math.max(28, Math.ceil(len / 18));
-      const rows = 12;
-      const f = course.frame();
+      const fA = course.frame();
 
-      // 4 massive irregular monolithic headlands + 2 broken low flank benches (ZERO equal repeating comb teeth!)
-      const headlands = [
-        { u0: 0.14, w: 0.14, depth: 24.0, hMul: 0.74, lean:  0.07, flatTop: 0.58, broken: false },
-        { u0: 0.34, w: 0.09, depth: 18.0, hMul: 0.48, lean: -0.09, flatTop: 0.45, broken: true  },
-        { u0: 0.54, w: 0.19, depth: 30.0, hMul: 1.04, lean:  0.05, flatTop: 0.66, broken: false },
-        { u0: 0.76, w: 0.07, depth: 15.0, hMul: 0.56, lean: -0.08, flatTop: 0.38, broken: true  },
-        { u0: 0.89, w: 0.13, depth: 26.0, hMul: 0.90, lean:  0.04, flatTop: 0.56, broken: false },
-      ];
+      // Match heights.js 3d-b profile: low rocky forward prow (f0095) -> massive towering hero cliff massif (f0105..f0118)
+      const evalCliffProfile = u => {
+        const rampIn = sm(0.0, 0.14, u);
+        const rampOut = sm(0.0, 0.03, 1.0 - u);
+        const hero = sm(0.20, 0.44, u) * 0.46 + 0.34;
+        const prow = 0.08 * Math.sin(u * 15.2 - 0.7) + 0.05 * Math.cos(u * 27.4 + 1.1);
+        const hFrac = Math.max(0.28, Math.min(0.88, (hero + prow) * rampIn * rampOut));
+        const faceSet = 46 - 26 * sm(0.18, 0.42, u) + 8 * Math.sin(u * 14.0 + 0.8);
+        return { h: cH * hFrac, faceSet, endT: rampIn * rampOut };
+      };
 
-      const verts = [];
-      const ledgeArr = [];
-      const indices = [];
+      const emitCliffQuad = (a, b, c, d, bY, tY, lh, shade, ao) => {
+        if (side > 0) appendFlatQuad(a, b, c, d, bY, tY, lh, shade, -ao);
+        else appendFlatQuad(a, d, c, b, bY, tY, lh, shade, -ao);
+      };
+      const emitCliffTri = (a, b, c, bY, tY, lh, shade, ao) => {
+        if (side > 0) appendFlatTri(a, b, c, bY, tY, lh, shade, -ao);
+        else appendFlatTri(a, c, b, bY, tY, lh, shade, -ao);
+      };
 
-      for (let rIdx = 0; rIdx <= rows; rIdx++) {
-        const vt = rIdx / (rows - 1);
-        const isBackCap = rIdx === rows;
-        for (let cIdx = 0; cIdx <= cols; cIdx++) {
-          const u = cIdx / cols;
-          const s = lm.s0 + u * len;
-          course.at(s, f);
-          const endT = sm(0.0, 0.12, u) * sm(0.0, 0.12, 1.0 - u);
+      const cols = Math.max(76, Math.round(len / 18)); // ~18 m fractured rock facets along s!
+      const nStrata = 5; // 5 bold slanted geological strata bands with explicit 3D overhang steps & dark cracks!
+      const hashU = (u, k) => {
+        const s = Math.sin(u * 127.1 + k * 311.7) * 43758.5453;
+        return s - Math.floor(s);
+      };
 
-          let jut = 0, hMod = 0.56, benchLedge = 0;
-          for (let bi = 0; bi < headlands.length; bi++) {
-            const b = headlands[bi];
-            const du = Math.abs(u - (b.u0 + b.lean * vt)) / b.w;
-            if (du >= 1.35) continue;
-            const prof = 1.0 - sm(b.flatTop, 1.28, du);
-            const vMask = b.broken ? (1.0 - sm(b.hMul - 0.10, b.hMul + 0.06, vt)) : 1.0;
-            const dContrib = b.depth * prof * vMask;
-            if (dContrib > jut) jut = dContrib;
-            if (b.broken && prof > 0.40 && Math.abs(vt - b.hMul) < 0.11) benchLedge = Math.max(benchLedge, prof * 0.94);
-            const hm = 0.54 + (b.hMul - 0.54) * prof;
-            if (hm > hMod) hMod = hm;
-          }
+      // Precompute column frames, jagged sawtooth skyline crests, and organic headland protrusions
+      const colData = [];
+      for (let ci = 0; ci <= cols; ci++) {
+        const u = ci / cols;
+        const s = lm.s0 + u * len;
+        course.at(course.wrap(s), fA);
+        const prof = evalCliffProfile(u);
 
-          // Fault-offset broad horizontal geological strata shelves (broken into 5 uneven fault blocks, zero periodicity!)
-          const faultBlock = u < 0.22 ? 0 : u < 0.41 ? 1 : u < 0.68 ? 2 : u < 0.82 ? 3 : 4;
-          const strataPhase = faultBlock * 1.95;
-          const strataStep = sm(0.58, 0.88, Math.sin(vt * 6.8 + strataPhase) * 0.5 + 0.5);
+        // Organic headland prows + sharp jagged angular fault steps along u (NO periodic comb!)
+        const prowA = Math.sin(u * 11.4 + 0.6) * 9.5 + Math.cos(u * 23.1 - 1.3) * 5.8;
+        const prowB = (1.0 - Math.abs(Math.sin(u * 17.7 + 2.1))) * 9.0;
+        const faultStep = (hashU(Math.floor(u * 11.0), 3.0) - 0.5) * 14.0;
+        const microJag = (hashU(ci, 1.0) - 0.5) * 6.5;
 
-          // Strictly >= off + 2.0 so rock never enters the flight corridor!
-          const faceLatOff = off + 2.0 + (34.0 - jut) * (1.0 - vt * 0.10) + strataStep * 4.8 + (1.0 - endT) * 48.0;
-          const latDist = f.halfW + (isBackCap ? faceLatOff + cW * 1.30 : faceLatOff + vt * 38.0);
+        // Sharp sawtooth skyline teeth & stepped angular rim notches (matching f0105, f0111, f0118!)
+        const blockStepH = (hashU(Math.floor(u * 13.0), 7.0) - 0.45) * 26.0;
+        const toothJag = (hashU(ci, 5.0) - 0.5) * 18.0 + Math.sin(u * 41.3 - 0.4) * 9.5;
+        const crestH = fA.floor + Math.max(22, prof.h + (blockStepH + toothJag) * prof.endT);
 
-          const wx = f.pos.x + f.right.x * side * latDist;
-          const wz = f.pos.z + f.right.z * side * latDist;
-          const gh = heightAt(wx, wz);
+        const baseLat = Math.max(off + 8.0, off + prof.faceSet + prowA * 0.55 - prowB * 0.45 + faultStep * 0.55 + microJag);
+        const wx0 = fA.pos.x + fA.right.x * side * (fA.halfW + baseLat);
+        const wz0 = fA.pos.z + fA.right.z * side * (fA.halfW + baseLat);
+        const gh0 = heightAt(wx0, wz0);
+        const baseY = Math.min(fA.floor, gh0) - 24.0;
 
-          const crestNotch = 1.0 + 0.12 * Math.sin(u * 13.7 + 0.6) * Math.cos(u * 6.3 - 1.1);
-          const crestH = f.floor + cH * endT * hMod * crestNotch;
-          let wy;
-          if (rIdx === 0) {
-            wy = Math.min(f.floor, gh) - 28.0;
-          } else if (isBackCap) {
-            wy = Math.max(crestH - 4.0, gh - 14.0);
-          } else {
-            const baseFace = Math.min(f.floor, gh) - 6.0;
-            wy = baseFace + (crestH - baseFace) * vt;
-          }
-          verts.push(wx, wy, wz);
-          ledgeArr.push(isBackCap || rIdx === rows - 1 ? 0.96 : Math.max(benchLedge, strataStep * 0.42));
-        }
+        colData.push({
+          u, s,
+          px: fA.pos.x, pz: fA.pos.z,
+          rx: fA.right.x * side, rz: fA.right.z * side,
+          halfW: fA.halfW, floor: fA.floor,
+          baseLat, baseY, crestH,
+          endT: prof.endT,
+          // Gently slanted geological strata wave dipping organically along the climb (~10-14 deg like f0105/f0111!)
+          strataDip: Math.sin(u * 6.2 + 0.9) * 0.08 + Math.cos(u * 13.5 - 0.4) * 0.045,
+          colTint: 0.78 + 0.34 * hashU(Math.floor(u * 16.0), 11.0),
+        });
       }
 
-      const stride = cols + 1;
-      for (let rIdx = 0; rIdx < rows; rIdx++) {
-        for (let cIdx = 0; cIdx < cols; cIdx++) {
-          const a = rIdx * stride + cIdx, b = a + 1, c = a + stride, d = c + 1;
-          if (side > 0) indices.push(a, c, b, b, c, d);
-          else indices.push(a, b, c, b, d, c);
+      const ptCol = (cd, latOff, wy) => {
+        const L = cd.halfW + latOff;
+        return [cd.px + cd.rx * L, wy, cd.pz + cd.rz * L];
+      };
+
+      // Build each of the 5 slanted strata bands across all columns:
+      // Each band has a sheer/overhanging fractured rock riser face + dark recessed horizontal overhang underside
+      // + crisp narrow rocky/snow-dusted bench top -> continuous organic layered cliff with zero Lego box seams!
+      const bandTopLat = new Float32Array(cols + 1);
+      const bandTopY = new Float32Array(cols + 1);
+      const bandBotLat = new Float32Array(cols + 1);
+      const bandBotY = new Float32Array(cols + 1);
+      const prevTopLat = new Float32Array(cols + 1);
+      const prevTopY = new Float32Array(cols + 1);
+
+      const bandFracs = [0.0, 0.24, 0.46, 0.67, 0.85, 1.0];
+      for (let bi = 0; bi < nStrata; bi++) {
+        const isBot = bi === 0;
+        const isTop = bi === nStrata - 1;
+        const f0 = bandFracs[bi], f1 = bandFracs[bi + 1];
+
+        for (let ci = 0; ci <= cols; ci++) {
+          const cd = colData[ci];
+          const span = Math.max(24, cd.crestH - cd.baseY);
+          const dipShift = isBot ? 0 : cd.strataDip * (1.0 - f0 * 0.45);
+          const v0 = isBot ? 0.0 : Math.max(0.08, Math.min(0.92, f0 + dipShift + (hashU(ci, 20 + bi) - 0.5) * 0.035));
+          const v1 = isTop ? 1.0 : Math.max(v0 + 0.09, Math.min(0.96, f1 + cd.strataDip * (1.0 - f1 * 0.45) + (hashU(ci, 30 + bi) - 0.5) * 0.035));
+
+          // Dramatic stepped ledges & real rocky overhangs (upper layers jut OUTWARD toward the jet like f0105/f0111!)
+          const stepBias = bi === 0 ? 12.0 : bi === 1 ? 5.0 : bi === 2 ? -2.0 : bi === 3 ? -6.5 : -10.5;
+          const localB = (hashU(Math.floor(ci / 2), 40 + bi) - 0.5) * 9.0 + (hashU(ci, 50 + bi) - 0.5) * 4.5;
+          const overhang = isTop ? (-5.5 - hashU(ci, 61) * 6.0) : ((bi & 1) ? (-4.0 - hashU(ci, 62 + bi) * 4.5) : (1.5 + hashU(ci, 67 + bi) * 3.0));
+
+          const latB = Math.max(off + 5.5, cd.baseLat + stepBias + localB + (1.0 - cd.endT) * 38.0);
+          const latT = Math.max(off + 4.0, latB + overhang);
+
+          bandBotLat[ci] = latB;
+          bandTopLat[ci] = latT;
+          bandBotY[ci] = isBot ? cd.baseY : (cd.baseY + span * v0);
+          bandTopY[ci] = isTop ? cd.crestH : (cd.baseY + span * v1);
         }
+
+        for (let ci = 0; ci < cols; ci++) {
+          const c0 = colData[ci], c1 = colData[ci + 1];
+          const bY = Math.min(c0.baseY, c1.baseY);
+          const tY = Math.max(c0.crestH, c1.crestH);
+
+          const pB0 = ptCol(c0, bandBotLat[ci], bandBotY[ci]);
+          const pB1 = ptCol(c1, bandBotLat[ci + 1], bandBotY[ci + 1]);
+          const pT0 = ptCol(c0, bandTopLat[ci], bandTopY[ci]);
+          const pT1 = ptCol(c1, bandTopLat[ci + 1], bandTopY[ci + 1]);
+
+          // Chiseled angular diagonal split per rock quad -> crisp 3D broken rock shards instead of flat planar quads!
+          const midLat = (bandBotLat[ci] + bandBotLat[ci + 1] + bandTopLat[ci] + bandTopLat[ci + 1]) * 0.25
+                       + (hashU(ci, 70 + bi) - 0.52) * 6.5;
+          const midY = (bandBotY[ci] + bandBotY[ci + 1] + bandTopY[ci] + bandTopY[ci + 1]) * 0.25
+                     + (hashU(ci, 80 + bi) - 0.5) * 7.0;
+          const midS = (c0.s + c1.s) * 0.5;
+          course.at(course.wrap(midS), fA);
+          const pMid = [
+            fA.pos.x + fA.right.x * side * (fA.halfW + Math.max(off + 4.0, midLat)),
+            midY,
+            fA.pos.z + fA.right.z * side * (fA.halfW + Math.max(off + 4.0, midLat)),
+          ];
+
+          const tierShade = (0.76 + 0.34 * ((bi * 3 + ci) % 4) / 3) * (c0.colTint * 0.5 + c1.colTint * 0.5);
+          const sA = tierShade * (0.82 + 0.30 * hashU(ci, 91 + bi));
+          const sB = tierShade * (0.76 + 0.32 * hashU(ci, 97 + bi));
+          const sC = tierShade * (0.84 + 0.28 * hashU(ci, 103 + bi));
+          const sD = tierShade * (0.72 + 0.34 * hashU(ci, 109 + bi));
+
+          // 4 chiseled broken granite facets forming this strata block (bare dark broken rock right up to sharp top rim!)
+          emitCliffTri(pB0, pT0, pMid, bY, tY, -0.94, sA, 0.94);
+          emitCliffTri(pT0, pT1, pMid, bY, tY, -0.94, sB, 0.96);
+          emitCliffTri(pT1, pB1, pMid, bY, tY, -0.94, sC, 0.90);
+          emitCliffTri(pB1, pB0, pMid, bY, tY, -0.94, sD, 0.86);
+
+          // Deep shadowed strata shelf / overhang crease connecting previous tier top to this tier bottom!
+          if (!isBot) {
+            const pP0 = ptCol(c0, prevTopLat[ci], prevTopY[ci]);
+            const pP1 = ptCol(c1, prevTopLat[ci + 1], prevTopY[ci + 1]);
+            const isOverhang = (bandBotLat[ci] + bandBotLat[ci + 1]) < (prevTopLat[ci] + prevTopLat[ci + 1]);
+            // Overhanging underside -> deep dark shadow crevice; recessed step-back shelf -> dark rock + sparse snow pocket!
+            if (isOverhang) {
+              emitCliffQuad(pP0, pB0, pB1, pP1, bY, tY, -0.96, 0.38, 0.34);
+            } else {
+              const snowPocket = (bi === 1 || bi === 3) && hashU(ci, 121 + bi) > 0.42 ? 0.86 : -0.70;
+              emitCliffQuad(pP0, pB0, pB1, pP1, bY, tY, snowPocket, 0.88, 0.74);
+            }
+          }
+
+          // Top rim back-drop: drops steeply AWAY behind the sharp jagged rock rim into the capped mountain backing
+          // so ZERO rounded white snow cap curls over the front skyline edge (pure hard jagged dark rock silhouette!)
+          if (isTop) {
+            const pBack0 = ptCol(c0, bandTopLat[ci] + cW * 0.95, bandTopY[ci] - 24.0);
+            const pBack1 = ptCol(c1, bandTopLat[ci + 1] + cW * 0.95, bandTopY[ci + 1] - 24.0);
+            const topBackSnow = hashU(ci, 131) > 0.55 ? 0.72 : -0.82;
+            emitCliffQuad(pT0, pBack0, pBack1, pT1, bY, tY, topBackSnow, 0.92, 0.82);
+          }
+        }
+
+        prevTopLat.set(bandTopLat);
+        prevTopY.set(bandTopY);
       }
-      appendMesh(verts, indices, p.y, p.y + cH, ledgeArr, { flatW: 0.62, aoMul: 1.0, shadeMul: 1.0 });
+
+      // Close both ends (ci=0 and ci=cols) back into the mountain so the cliff has zero open side edges
+      for (const endCi of [0, cols]) {
+        const cd = colData[endCi];
+        const pF0 = ptCol(cd, cd.baseLat, cd.baseY);
+        const pF1 = ptCol(cd, bandTopLat[endCi], cd.crestH);
+        const pB0 = ptCol(cd, cd.baseLat + cW * 1.1, cd.baseY);
+        const pB1 = ptCol(cd, bandTopLat[endCi] + cW * 0.95, cd.crestH - 24.0);
+        if (endCi === 0) emitCliffQuad(pB0, pB1, pF1, pF0, cd.baseY, cd.crestH, -0.90, 0.68, 0.70);
+        else emitCliffQuad(pF0, pF1, pB1, pB0, cd.baseY, cd.crestH, -0.90, 0.68, 0.70);
+      }
     }
 
     const triCount = outPos.length / 9 - triStart;
@@ -1680,25 +2085,23 @@ function buildTunnelPortalRocks(course, heights) {
       const baseY = stFront.floor;
       const topY = stFront.floor + 165;
 
-      // 13-ring watertight rugged sloping mountain face:
-      // Ring 0 sits 1.7 m behind front red/white rim (sOff = +8.8), embedded 0.65 m into the 7 m outer concrete sleeve!
-      // Rings 1..8 rise organically into a wide, stepped, snowy-and-rocky alpine mountain slope that 100% buries apronS!
-      // Rings 9..12 merge seamlessly into the CDLOD mountain heightfield `gh` left, right, and overhead!
+      // 11-ring compact watertight rugged snow-and-rock portal hill:
+      // Ring 0 sits 1.7 m behind front red/white rim (sOff = +8.8), embedded 0.65 m into the outer concrete sleeve!
+      // Rings 1..7 cover tunnel.js's compact apronS crown headwall cleanly with broken snow-draped alpine crags,
+      // while lower cheeks & flanks (|a| > 1.0) tuck naturally into the snowy terrain heightfield `gh` (NO smooth dark side panel!).
       const NU = 64;
       const rings = [
-        { sOff:   8.8, dRx:  -0.65, dRy: -0.65, crag:  0.0, tuck: 0.0,  browLift:  0.0 },
-        { sOff:   7.4, dRx:   2.4,  dRy:  2.2,  crag:  1.6, tuck: 0.0,  browLift:  2.0 },
-        { sOff:   3.2, dRx:  10.5,  dRy:  7.5,  crag:  4.5, tuck: 0.0,  browLift:  7.0 },
-        { sOff:  -3.5, dRx:  24.0,  dRy: 15.5,  crag:  7.8, tuck: 0.0,  browLift: 16.0 },
-        { sOff: -13.0, dRx:  44.0,  dRy: 25.0,  crag: 10.5, tuck: 0.0,  browLift: 28.0 },
-        { sOff: -25.0, dRx:  70.0,  dRy: 36.0,  crag: 11.5, tuck: 0.0,  browLift: 42.0 },
-        { sOff: -40.0, dRx: 102.0,  dRy: 48.0,  crag: 10.5, tuck: 0.0,  browLift: 56.0 },
-        { sOff: -58.0, dRx: 138.0,  dRy: 60.0,  crag:  9.0, tuck: 0.0,  browLift: 70.0 },
-        { sOff: -78.0, dRx: 174.0,  dRy: 72.0,  crag:  7.0, tuck: 0.14, browLift: 82.0 },
-        { sOff:-100.0, dRx: 208.0,  dRy: 84.0,  crag:  4.5, tuck: 0.42, browLift: 90.0 },
-        { sOff:-124.0, dRx: 238.0,  dRy: 94.0,  crag:  2.5, tuck: 0.74, browLift: 96.0 },
-        { sOff:-148.0, dRx: 262.0,  dRy:102.0,  crag:  1.0, tuck: 0.94, browLift:100.0 },
-        { sOff:-172.0, dRx: 280.0,  dRy:108.0,  crag:  0.0, tuck: 1.0,  browLift:102.0 },
+        { sOff:   8.8, dRx: -0.65, dRy: -0.65, crag: 0.0, tuck: 0.0,  browLift:  0.0 },
+        { sOff:   7.0, dRx:  2.2,  dRy:  2.4,  crag: 1.5, tuck: 0.0,  browLift:  2.5 },
+        { sOff:   2.5, dRx:  8.5,  dRy:  7.2,  crag: 3.8, tuck: 0.0,  browLift:  7.5 },
+        { sOff:  -4.5, dRx: 18.0,  dRy: 14.0,  crag: 6.2, tuck: 0.0,  browLift: 15.0 },
+        { sOff: -14.0, dRx: 32.0,  dRy: 23.0,  crag: 7.8, tuck: 0.0,  browLift: 24.0 },
+        { sOff: -25.0, dRx: 48.0,  dRy: 32.0,  crag: 8.2, tuck: 0.0,  browLift: 34.0 },
+        { sOff: -38.0, dRx: 66.0,  dRy: 40.0,  crag: 7.0, tuck: 0.10, browLift: 42.0 },
+        { sOff: -54.0, dRx: 86.0,  dRy: 46.0,  crag: 5.0, tuck: 0.35, browLift: 48.0 },
+        { sOff: -72.0, dRx:106.0,  dRy: 52.0,  crag: 3.0, tuck: 0.68, browLift: 52.0 },
+        { sOff: -92.0, dRx:124.0,  dRy: 56.0,  crag: 1.2, tuck: 0.92, browLift: 54.0 },
+        { sOff:-112.0, dRx:138.0,  dRy: 60.0,  crag: 0.0, tuck: 1.0,  browLift: 55.0 },
       ];
       const NV = rings.length;
       const gridPos = new Float32Array(NV * (NU + 1) * 3);
@@ -1713,40 +2116,34 @@ function buildTunnelPortalRocks(course, heights) {
         const aY = hc.axisY;
         const fl = hc.floor;
 
-        // Compute exact floor-intersection angle for THIS ring's concrete outer radius so lower flanks NEVER curl inward!
         const cosFl = Math.max(-0.88, Math.min(0.10, (fl - aY) / Math.max(rBase, 1.0)));
-        const thFloor = Math.acos(cosFl); // ~1.82..1.92 rad at mouth -> sin(thFloor) ~ 0.94!
+        const thFloor = Math.acos(cosFl);
 
         for (let i = 0; i <= NU; i++) {
           const u = i / NU;
-          // Map u in [0,1] across [-1, +1]: inner |t| <= 0.84 covers the arch (-PI/2 .. +PI/2);
-          // outer |t| in (0.84, 1.0] sweeps smoothly DOWNWARD & OUTWARD to bury the lower cheeks cleanly into the snow floor!
           const tSigned = 2 * u - 1;
-          const absT = Math.abs(tSigned);
           const signT = tSigned < 0 ? -1 : 1;
-          const a = tSigned * (Math.PI * 0.58); // [-1.82, +1.82] rad
+          const a = tSigned * (Math.PI * 0.58);
           const absA = Math.abs(a);
 
-          // Asymmetric alpine mountainside profile + irregular craggy ledges (breaks up any rounded brow silhouette above the arch!)
-          const sideSign = end === 0 ? -1 : 1;
-          const asymSlope = tSigned * sideSign * 0.44 + (end ? -0.12 : 0.18);
-          const cragRaw = Math.sin(a * 3.1 + j * 0.56 + end * 2.1) * 0.52
-            + Math.cos(a * 6.7 - j * 0.42 + end * 1.3) * 0.34
-            + Math.sin(a * 11.4 + j * 0.82) * 0.18;
-          const browCrag = j >= 2 && j <= 9 ? (Math.sin(a * 2.7 + end * 1.8) * 14.0 + Math.cos(a * 5.4 - j * 0.35) * 7.5) * sm(1.5, 4.0, j) * (1.0 - rg.tuck) : 0.0;
-          // Smooth stepped alpine rock benches on rings 2..8 (continuous wave -> ZERO vertical pinch fold!)
-          const benchIdx = j * 0.95 + Math.sin(a * 2.2 + end * 1.4) * 0.65;
+          // Rugged multi-frequency alpine crags over the crown (symmetric snow/rock balance, NO one-sided dark wall!)
+          const cragRaw = Math.sin(a * 3.7 + j * 0.62 + end * 2.1) * 0.50
+            + Math.cos(a * 7.3 - j * 0.48 + end * 1.3) * 0.34
+            + Math.sin(a * 13.1 + j * 0.90) * 0.20;
+          const browCrag = j >= 2 && j <= 7
+            ? (Math.sin(a * 3.1 + end * 1.8) * 9.0 + Math.cos(a * 6.4 - j * 0.45) * 5.5) * sm(1.5, 3.5, j) * sm(1.25, 0.20, absA) * (1.0 - rg.tuck)
+            : 0.0;
+          const benchIdx = j * 1.05 + Math.sin(a * 2.6 + end * 1.4) * 0.65;
           const benchWave = Math.sin(benchIdx * Math.PI) + 0.30 * Math.sin(benchIdx * Math.PI * 2.0);
-          const benchStep = benchWave * 3.2 * sm(1.5, 4.5, j) * (1.0 - rg.tuck);
+          const benchStep = benchWave * 2.8 * sm(1.5, 4.0, j) * (1.0 - rg.tuck);
 
           const rx = rBase + rg.dRx + rg.crag * cragRaw;
-          const ry = rBase + rg.dRy + rg.crag * (cragRaw * 0.88) + benchStep + browCrag;
+          const ry = rBase + rg.dRy + rg.crag * (cragRaw * 0.85) + benchStep + browCrag;
 
-          // Guarantee lower cheeks (|a| > PI/2) stay strictly AT OR OUTSIDE rOuter — NEVER curling inward into the bore!
-          const sinEff = absA <= Math.PI * 0.5 ? Math.sin(absA) : 1.0 + (absA - Math.PI * 0.5) * (j === 0 ? 0.04 : 0.32);
+          // Keep lower cheeks strictly AT OR OUTSIDE rOuter — never curling inward into the bore
+          const sinEff = absA <= Math.PI * 0.5 ? Math.sin(absA) : 1.0 + (absA - Math.PI * 0.5) * (j === 0 ? 0.04 : 0.24);
           let lat = signT * sinEff * rx;
 
-          // Strictly clamp radial distance outside tunnel.js's concrete hoodS for ALL j >= 1!
           const minLat = rBase + (j === 0 ? -0.65 : 0.65);
           if (absA > Math.PI * 0.48 && Math.abs(lat) < minLat) lat = signT * minLat;
 
@@ -1754,45 +2151,39 @@ function buildTunnelPortalRocks(course, heights) {
           const wz = fRow.pos.z + fRow.right.z * lat;
           const gh = heightAt(wx, wz);
 
-          // Smoothly sloping mountain face rising over the arch & fanning wide into the valley walls left and right!
-          const shoulderLift = j >= 2
-            ? sm(0.25, 1.05, absA) * (1.0 - sm(1.38, 1.72, absA)) * (rg.dRy * 0.58)
-            : 0.0;
-          let wy = aY + Math.cos(Math.min(absA, thFloor)) * ry
-            + shoulderLift
-            + rg.browLift * sm(1.48, 0.12, absA)
-            + asymSlope * rg.browLift * 0.42;
+          // Gently sloping asymmetric snow-and-rock portal hill over the arch (breaks circular hood into diagonal mountainside!)
+          const crownMask = sm(1.32, 0.15, absA);
+          const diagSlope = (end === 0 ? -tSigned : tSigned) * 14.0 * sm(1.5, 4.5, j) * (1.0 - rg.tuck) * sm(1.38, 0.10, absA);
+          let wy = aY + Math.cos(Math.min(absA, thFloor)) * ry + rg.browLift * 0.58 * crownMask + diagSlope;
 
-          // Join outer mountain wings (j >= 3) smoothly up into the real valley wall heightfield `gh`
-          if (j >= 3 && absA > 0.50 && absA < 1.56) {
-            const wallJoin = sm(0.50, 1.12, absA) * sm(2.5, 6.0, j) * (1.0 - sm(1.32, 1.56, absA));
-            wy = Math.max(wy, wy * (1.0 - wallJoin * 0.68) + (gh + 4.5 * (1.0 - rg.tuck)) * (wallJoin * 0.68));
-          }
-
-          // Guarantee crown & upper shoulders stay STRICTLY outside concrete collar & ABOVE new tunnel.js apronS headwall
-          // (apronRy=[3.3, 24, 56, 48] at sOff=[+2, -5, -24, -50]) so ZERO flat rectangular headwall can ever peek out!
-          if (j >= 1 && j <= 9 && absA < 1.50) {
-            const apronExtra = rg.sOff > -12.0
-              ? (rg.sOff > 0.0 ? 8.0 : 29.0)
-              : (rg.sOff > -36.0 ? 61.0 : 52.0);
-            const safeR = Math.max(hc.rOut + 0.85, hc.rIn + apronExtra);
+          // Match tunnel.js's ACTUAL clamped apronS headwall (apronS clamps to gh + 1.5 at sOff=-5, gh + 1.0 at sOff=-24,
+          // and buries at sOff=-50 -> NEVER inflate a giant 88 m semicircular mushroom dome over a low hillside!)
+          if (j >= 1 && j <= 8 && absA < 1.36) {
+            const apronCoverW = 1.0 - sm(0.84, 1.32, absA);
+            const ghCapExtra = Math.max(8.5, gh - aY - hc.rIn + 4.8);
+            const apronMax = rg.sOff > -12.0
+              ? (rg.sOff > 0.0 ? 7.5 : Math.min(26.5, Math.max(12.5, ghCapExtra)))
+              : (rg.sOff > -36.0 ? Math.min(56.0, Math.max(11.0, ghCapExtra)) : Math.min(46.0, Math.max(7.5, ghCapExtra - 2.0)));
+            const safeR = Math.max(hc.rOut + 0.85, hc.rIn + apronMax * apronCoverW + 4.2 * (1.0 - apronCoverW));
             const dx = lat, dy = wy - aY;
             const curR = Math.hypot(dx, dy);
-            if (curR < safeR) {
+            if (curR < safeR && apronCoverW > 0.02) {
               const sc = safeR / Math.max(curR, 1.0);
               wy = aY + Math.max(dy * sc, Math.cos(absA) * safeR);
             }
-            // Also keep above heightfield `gh` on rings 2..7 so terrain heightfield triangles never poke through!
-            if (j >= 2 && j <= 7) {
-              const flankFade = sm(1.22, 1.50, absA);
-              const aboveGh = gh + (1.8 + 2.0 * sm(2, 4, j)) * (1.0 - rg.tuck);
-              wy = Math.max(wy, aboveGh * (1.0 - flankFade) + (fl - 10.0) * flankFade);
-            }
           }
 
-          // Plunge lower outer flank skirt cleanly below snow floor (zero gap under cheeks, zero dark flat tongue on snow!)
-          if (absA > 1.48) {
-            const footT = sm(1.48, Math.PI * 0.58, absA);
+          // Smoothly hug & tuck into the real snow terrain `gh` on the outer cheeks (|a| > 0.96) so ZERO giant flat
+          // side panel or round hood bulges out beside the tunnel collar!
+          if (j >= 2 && absA > 0.92) {
+            const cheekT = sm(0.92, 1.42, absA) * sm(1.2, 3.0, j);
+            const cheekTarget = Math.min(wy, gh - 2.4 * cheekT);
+            wy = wy * (1.0 - cheekT * 0.90) + cheekTarget * (cheekT * 0.90);
+          }
+
+          // Plunge bottom skirt cleanly below snow floor (zero gap under cheeks!)
+          if (absA > 1.46) {
+            const footT = sm(1.46, Math.PI * 0.58, absA);
             const footY = Math.min(fl, gh) - (j === 0 ? 4.5 : 10.5);
             wy = wy * (1.0 - footT) + footY * footT;
           }
@@ -1808,10 +2199,10 @@ function buildTunnelPortalRocks(course, heights) {
             }
           }
 
-          // Seamlessly blend outer mountain boundary (j = 8..12) into the terrain heightfield `gh`
+          // Seamlessly blend outer mountain boundary (j = 6..10) below the terrain heightfield `gh`
           if (rg.tuck > 0.0) {
-            const tuckTarget = gh - 3.5 * rg.tuck;
-            const crownKeep = (j <= 9 && absA < 0.92) ? Math.max(aY + Math.cos(absA) * (hc.rIn + 6.0), tuckTarget) : tuckTarget;
+            const tuckTarget = gh - 3.8 * rg.tuck;
+            const crownKeep = (j <= 7 && absA < 0.85) ? Math.max(aY + Math.cos(absA) * (hc.rIn + 6.0), tuckTarget) : tuckTarget;
             wy = wy * (1.0 - rg.tuck) + crownKeep * rg.tuck;
           }
 
@@ -1822,14 +2213,12 @@ function buildTunnelPortalRocks(course, heights) {
           gridPos[idx * 3 + 1] = wy;
           gridPos[idx * 3 + 2] = wzFinal;
 
-          // Natural rugged snow-and-rock mountainside distribution (matching video f0036 & f0039!):
-          // Irregular granite crag spurs jutting up through snowy benches and flanks (NO semicircular dome collar!)
-          const snowVar = Math.sin(a * 3.8 + j * 0.48 + end * 1.7) * 0.34
-            + Math.cos(a * 7.6 - j * 0.52) * 0.22
-            + (tSigned * sideSign) * 0.18; // snow dips much lower on one mountain shoulder than the other!
-          const benchSnow = Math.max(0, benchWave) * 0.30 * sm(2.0, 5.0, j);
-          const flankSnow = sm(1.12, 1.52, absA) * 0.58 * sm(1.5, 4.0, j);
-          gridLedge[idx] = j <= 1 ? -0.55 : Math.max(-0.45, Math.min(0.98, sm(1.8, 6.8, j) * 0.58 + benchSnow + flankSnow + snowVar));
+          // Bright snow-draped alpine hill with crisp broken rocky outcrops around the collar (matching video f0035/f0039!)
+          const snowVar = Math.sin(a * 4.2 + j * 0.58 + end * 1.7) * 0.30
+            + Math.cos(a * 8.4 - j * 0.52) * 0.20;
+          const benchSnow = Math.max(0, benchWave) * 0.30 * sm(1.5, 4.0, j);
+          const flankSnow = sm(0.82, 1.32, absA) * 0.72 * sm(1.2, 3.0, j);
+          gridLedge[idx] = j <= 1 ? -0.45 : Math.max(-0.35, Math.min(0.98, sm(1.4, 4.8, j) * 0.74 + benchSnow + flankSnow + snowVar));
         }
       }
 
@@ -1950,7 +2339,7 @@ export function createTerrain(ctx, course, heights, sky) {
     const gh = heights.heightAt(lm.pos.x, lm.pos.z);
     const baseY = lm.solid ? lm.pos.y : Math.max(lm.pos.y, gh);
     const r = lm.type === 'pinnacle' ? w * 0.56 : lm.type === 'needle' ? w * 0.52 : w * 0.5;
-    const kindCode = lm.type === 'pinnacle' ? 2.0 : (lm.type === 'spire' || lm.type === 'needle') ? 1.0 : 0.0;
+    const kindCode = lm.type === 'pinnacle' ? 2.0 : (lm.type === 'spire' || lm.type === 'needle' || (lm.type === 'boulder' && r >= 20)) ? 1.0 : 0.0;
     lmShPos[lmShCount].set(lm.pos.x, baseY, lm.pos.z, r);
     lmShSize[lmShCount].set(h, kindCode, 0, 0);
     lmShCount++;

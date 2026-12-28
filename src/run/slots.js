@@ -14,8 +14,7 @@ export function createSlots(ctx, { course, collider, heights, world, pieces, riv
     course.at(S + 40, frame); const h0 = Math.atan2(frame.tan.x, -frame.tan.z); course.at(S + 160, frame);
     const dx = frame.pos.x - ac.pos.x, dz = frame.pos.z - ac.pos.z; let e = Math.atan2(dx, -dz) - ac.heading; e = W(e);
     course.at(S + 120, frame); const dh = W(Math.atan2(frame.tan.x, -frame.tan.z) - h0);
-    // the flight model itself follows the ground and half of each bend; the pilot adds the rest
-    bot.x = C(dh / 80 * 450 * .5 / .75 + e - flight.state.lat / 90); bot.y = C(.1 * Math.asin(frame.tan.y) / (Math.PI / 6) + (frame.floor + 30 - frame.tan.y * 120 - ac.pos.y) / 110);
+    bot.x = C(dh / 80 * 450 / .75 + e - flight.state.lat / 50); bot.y = C(Math.asin(frame.tan.y) / (38 * Math.PI / 180) + (frame.floor + 30 - frame.tan.y * 120 - ac.pos.y) / 110);
     bot.down = ac.tas > slowest(S) * 1.03 ? 1 : 0; ctx.input.bot = bot;
   }
 

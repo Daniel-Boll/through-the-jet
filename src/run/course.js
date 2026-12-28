@@ -117,6 +117,308 @@ function curve(keys, length) {
   };
 }
 
+// ---- Shared multi-solid convex rock builder (ONE list m.solids read by both collide.js and terrain.js!) ----
+// Supports:
+//   { kind: 'capsule', ax, ay, az, bx, by, bz, r }
+//   { kind: 'taper',   ax, ay, az, bx, by, bz, ra, rb }  (leaning tapered capsule / round cone)
+//   { kind: 'block',   planes: Float32Array(M*4), faces: [{ n:[nx,ny,nz], pts:[[x,y,z],...] }], cx, cy, cz, boundR }
+function makeConvexBlock(rawPlanes, refX = 0, refY = 0, refZ = 0) {
+  const planes = rawPlanes.map(p => {
+    const l = Math.hypot(p[0], p[1], p[2]) || 1;
+    return [p[0] / l, p[1] / l, p[2] / l, p[3] / l];
+  });
+  const BIG = 500;
+  const faces = [];
+  const activePlanes = [];
+  const clip = (poly, nx, ny, nz, d) => {
+    if (poly.length < 3) return [];
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const da = a[0] * nx + a[1] * ny + a[2] * nz - d;
+      const db = b[0] * nx + b[1] * ny + b[2] * nz - d;
+      if (da <= 1e-5) out.push(a);
+      if ((da <= 1e-5) !== (db <= 1e-5)) {
+        const t = da / (da - db);
+        out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
+      }
+    }
+    return out;
+  };
+  for (let i = 0; i < planes.length; i++) {
+    const [nx, ny, nz, d] = planes[i];
+    let ux, uy, uz;
+    if (Math.abs(ny) < 0.9) { ux = -nz; uy = 0; uz = nx; }
+    else { ux = 1; uy = 0; uz = 0; }
+    const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
+    const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+    // Project rock reference point onto plane i so the initial quad is ALWAYS centered right on the rock!
+    const distRef = refX * nx + refY * ny + refZ * nz - d;
+    const px = refX - nx * distRef, py = refY - ny * distRef, pz = refZ - nz * distRef;
+    let poly = [
+      [px - ux * BIG - vx * BIG, py - uy * BIG - vy * BIG, pz - uz * BIG - vz * BIG],
+      [px + ux * BIG - vx * BIG, py + uy * BIG - vy * BIG, pz + uz * BIG - vz * BIG],
+      [px + ux * BIG + vx * BIG, py + uy * BIG + vy * BIG, pz + uz * BIG + vz * BIG],
+      [px - ux * BIG + vx * BIG, py - uy * BIG + vy * BIG, pz - uz * BIG + vz * BIG],
+    ];
+    for (let j = 0; j < planes.length; j++) {
+      if (j === i) continue;
+      poly = clip(poly, planes[j][0], planes[j][1], planes[j][2], planes[j][3]);
+      if (poly.length < 3) break;
+    }
+    const clean = [];
+    for (let k = 0; k < poly.length; k++) {
+      const cur = poly[k], prev = clean.length ? clean[clean.length - 1] : poly[poly.length - 1];
+      if (Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]) > 0.05) clean.push(cur);
+    }
+    if (clean.length >= 3) {
+      faces.push({ n: [nx, ny, nz], pts: clean });
+      activePlanes.push(nx, ny, nz, d);
+    }
+  }
+  let cx = 0, cy = 0, cz = 0, nv = 0;
+  for (const fc of faces) for (const pt of fc.pts) { cx += pt[0]; cy += pt[1]; cz += pt[2]; nv++; }
+  if (nv > 0) { cx /= nv; cy /= nv; cz /= nv; }
+  let boundR = 0;
+  for (const fc of faces) for (const pt of fc.pts) {
+    const r = Math.hypot(pt[0] - cx, pt[1] - cy, pt[2] - cz);
+    if (r > boundR) boundR = r;
+  }
+  return { kind: 'block', planes: new Float32Array(activePlanes), faces, cx, cy, cz, boundR };
+}
+
+function buildRockSolids(m) {
+  // Local frame aligned with course heading: +X = course right, +Y = up, +Z = course forward
+  const hdg = m.heading || 0;
+  const fx = Math.sin(hdg), fz = -Math.cos(hdg);
+  const rx = Math.cos(hdg), rz = Math.sin(hdg);
+  const p = m.pos;
+  const [w, h] = m.size;
+  const R = w * 0.5;
+  const sideSign = (m.lat || 0) >= 0 ? 1 : -1;
+  const toW = (lx, ly, lz) => [p.x + rx * lx + fx * lz, p.y + ly, p.z + rz * lx + fz * lz];
+
+  // Build a flat-faced convex fang/block from local center (ox, oy, oz), side plane specs [ang, baseDist, tiltUp],
+  // roof plane specs [ang, roofTilt, roofH], and bottom depth botY.
+  const localBlock = (ox, oy, oz, yaw, sides, roofs, botY = -12) => {
+    const raw = [];
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const addPlane = (lnx, lny, lnz, px, py, pz) => {
+      // Rotate local normal & point by yaw around Y, then map to world
+      const rnx = lnx * cy - lnz * sy, rnz = lnx * sy + lnz * cy;
+      const rpx = ox + px * cy - pz * sy, rpy = oy + py, rpz = oz + px * sy + pz * cy;
+      const wnx = rx * rnx + fx * rnz, wny = lny, wnz = rz * rnx + fz * rnz;
+      const nl = Math.hypot(wnx, wny, wnz) || 1;
+      const ux = wnx / nl, uy = wny / nl, uz = wnz / nl;
+      const [wx, wy, wz] = toW(rpx, rpy, rpz);
+      raw.push([ux, uy, uz, ux * wx + uy * wy + uz * wz]);
+    };
+    for (const [ang, dist, tilt] of sides) {
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      addPlane(ca, tilt, sa, ca * dist, 0, sa * dist);
+    }
+    for (const [ang, tilt, rh] of roofs) {
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      addPlane(ca * tilt, 1.0, sa * tilt, 0, rh, 0);
+    }
+    // Bottom cutoff strictly below ground
+    raw.push([0, -1, 0, -(p.y + botY)]);
+    const [rcx, rcy, rcz] = toW(ox, oy + h * 0.3, oz);
+    return makeConvexBlock(raw, rcx, rcy, rcz);
+  };
+
+  const localTaper = (ax, ay, az, bx, by, bz, ra, rb) => {
+    const a = toW(ax, ay, az), b = toW(bx, by, bz);
+    const dist = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const dr = Math.abs(ra - rb);
+    const rA = dr >= dist * 0.92 ? rb + dist * 0.90 : ra;
+    return { kind: 'taper', ax: a[0], ay: a[1], az: a[2], bx: b[0], by: b[1], bz: b[2], ra: rA, rb };
+  };
+
+  const localCapsule = (ax, ay, az, bx, by, bz, r) => {
+    const a = toW(ax, ay, az), b = toW(bx, by, bz);
+    return { kind: 'capsule', ax: a[0], ay: a[1], az: a[2], bx: b[0], by: b[1], bz: b[2], r };
+  };
+
+  if (m.name === 'The Monolith') {
+    // 5 clearly separated overlapping convex solids: broad, massive, lopsided dark alpine fang with a prominent
+    // snow-capped sloped upper crest, distinct twin peak, sheer course-facing cliff & craggy shoulders (v_mono.png!).
+    // Covers all 3 run_course.mjs rays: (0,20), (0,89), (+21.6,25) while staying cleanly inside R+6, h+4!
+    return [
+      // 1. Broad lopsided main fang: sheer dark cliff facing course (-X), broad 42-deg snow-capped upper slope (+X/+Z)!
+      localBlock(2.5, 0, 2.0, 0.14, [
+        [-2.85, 22.0, 0.20], // sheer dark granite cliff facing racing line
+        [-1.70, 22.5, 0.21], // steep oncoming fractured front face
+        [-0.55, 25.0, 0.24], // right-front angled buttress
+        [ 0.55, 27.5, 0.29], // broad east/right slope
+        [ 1.65, 26.5, 0.30], // broad rear-right snow slope
+        [ 2.60, 24.5, 0.26], // rear-left ridge
+      ], [
+        // Asymmetric alpine fang crest: crisp broad ~42-deg snow-cap roof sloping down from summit + sharp dark shear!
+        [ 0.50, 0.84, 94.6], // prominent snow-capped upper slope visible from approach (v_mono.png!)
+        [-1.50, 0.62, 94.2], // oncoming snow-dusted upper brow bevel (keeps y>=90 over center for run_course.mjs!)
+        [-2.60, 1.22, 94.4], // razor sheer left cliff drop
+        [ 2.10, 1.05, 94.0],
+      ], -14),
+      // 2. Bold clearly-separated secondary TWIN PEAK jutting off the front-left shoulder (distinct V-notch col!)
+      localBlock(-16.0, 0, -9.5, -0.28, [
+        [-2.7, 13.5, 0.22], [-1.4, 14.5, 0.24], [-0.1, 13.0, 0.28], [1.2, 13.5, 0.30], [2.4, 13.0, 0.26],
+      ], [
+        [-1.8, 0.88, 66.5], [0.85, 1.25, 67.5], [-0.5, 1.12, 65.0],
+      ], -12),
+      // 3. Broad jagged right-flank cliff shoulder with snow-draped upper bench (covers +21.6, up=25!)
+      localBlock(18.5, 0, 3.0, 0.22, [
+        [-2.3, 13.0, 0.24], [-1.0, 14.0, 0.24], [0.15, 15.0, 0.30], [1.4, 15.0, 0.36], [2.5, 13.5, 0.28],
+      ], [
+        [0.45, 0.85, 56.0], [2.25, 1.15, 54.0], [-1.2, 1.18, 53.0],
+      ], -12),
+      // 4. Leaning tapered crag spur bracing the rear-left ridge
+      localTaper(-15.5, -4.0, 13.5, -4.0, 50.0, 5.5, 11.5, 2.8),
+      // 5. Sharp low snow-draped fore-prow jutting forward toward the approaching jet
+      localBlock(5.5, 0, -19.5, -0.18, [
+        [-2.6, 11.0, 0.32], [-1.55, 13.0, 0.48], [-0.35, 12.5, 0.36], [1.1, 12.0, 0.32], [2.35, 11.0, 0.32],
+      ], [
+        [-1.45, 0.86, 34.0], [0.65, 1.12, 32.5],
+      ], -10),
+    ];
+  }
+
+  if (m.name === 'The Tooth') {
+    // 5 clearly separated overlapping solids: dramatic crooked canine fang with bold V-notch twin tooth & snow shoulder!
+    return [
+      // 1. Main crooked leaning canine fang (sheer right/course cliff, broad sloped snowy left back, pointed summit)
+      localBlock(4.5, 0, 1.5, -0.22, [
+        [-2.8, 24.0, 0.34], // broad snow-catching outer-left slope
+        [-1.6, 22.0, 0.25], // front oncoming chiseled facet
+        [-0.35, 19.5, 0.20], // sheer dark cliff facing the course
+        [ 0.85, 21.5, 0.25], // right-back face
+        [ 2.05, 23.0, 0.32], // rear-left ridge
+      ], [
+        [ 0.15, 1.24, 79.5], // razor canine blade facing course
+        [-2.35, 0.86, 80.0], // broad snow-draped upper slope!
+        [ 1.85, 1.10, 77.5],
+      ], -14),
+      // 2. Bold separated TWIN SHOULDER TOOTH jutting far left-front (breaks triangular outline into double-fang!)
+      localBlock(-20.0, 0, -10.0, 0.32, [
+        [-2.6, 14.5, 0.26], [-1.3, 15.5, 0.26], [0.0, 13.5, 0.28], [1.3, 14.5, 0.32], [2.5, 14.0, 0.30],
+      ], [
+        [-2.0, 0.88, 59.0], [0.75, 1.24, 57.0], [-0.7, 1.12, 56.0],
+      ], -12),
+      // 3. Stepped right-side fractured shoulder fang
+      localBlock(19.5, 0, 5.0, -0.14, [
+        [-2.4, 12.5, 0.28], [-1.1, 13.5, 0.26], [0.2, 13.5, 0.30], [1.5, 13.0, 0.34], [2.6, 12.5, 0.30],
+      ], [
+        [0.4, 0.88, 45.0], [-2.2, 1.16, 43.0],
+      ], -12),
+      // 4. Leaning tapered crag rib bracing the back-left flank
+      localTaper(-11.5, -4.0, 18.0, -1.5, 50.0, 6.0, 12.5, 3.0),
+      // 5. Sharp front rocky prow facing the start straight
+      localBlock(1.0, 0, -21.5, 0.14, [
+        [-2.5, 11.5, 0.34], [-1.5, 13.0, 0.50], [-0.3, 12.5, 0.34], [1.2, 11.5, 0.30], [2.4, 11.0, 0.30],
+      ], [
+        [-1.6, 0.86, 30.0], [0.9, 1.12, 28.5],
+      ], -10),
+    ];
+  }
+
+  // Deterministic per-boulder variation from course s & lat (all Rock Pair + course boulders get 3-5 separated jagged solids!)
+  let sd = ((Math.round(m.s * 3) ^ Math.round((m.lat + 500) * 17)) * 2654435761) >>> 0;
+  const rnd = () => { sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0; return sd / 4294967296; };
+  const isBigRock = R >= 22; // Rock Pair (s 22189, 22314, 22339: R = 28, 25, 30; h = 44, 40, 48)!
+
+  if (isBigRock) {
+    // Iconic Rock Pair lopsided jagged dark fangs with sharp pitched peaks, twin crests & draped snow slopes (v_mono.png!)
+    const yaw0 = (rnd() - 0.5) * 0.50 + sideSign * 0.18;
+    const outX = sideSign; // +1 away from course on right, -1 away from course on left
+    const secSignZ = rnd() < 0.5 ? -1 : 1;
+    // 1. Tall sharp-crested main fang (narrower base + steep pitched roof -> sharp triangular alpine fang, NO flat top!)
+    const f1 = localBlock(-outX * R * 0.06, 0, -secSignZ * R * 0.08, yaw0, [
+      [outX > 0 ? Math.PI : 0,      R * 0.58, 0.22], // sheer dark inner face toward racing line
+      [outX > 0 ? -2.15 : -0.95,    R * 0.62, 0.26],
+      [outX > 0 ? -0.95 : -2.15,    R * 0.68, 0.42],
+      [outX > 0 ?  0.15 :  2.98,    R * 0.72, 0.52], // broad snow-catching outer flank
+      [outX > 0 ?  1.25 :  1.90,    R * 0.68, 0.44],
+      [outX > 0 ?  2.25 :  0.88,    R * 0.60, 0.28],
+    ], [
+      // Converging steep pitched roof planes -> sharp knife-edge fang summit!
+      [outX > 0 ? 0.30 : Math.PI - 0.30, 1.12, h * 1.04], // broad snowy outer slope
+      [outX > 0 ? Math.PI - 0.25 : 0.25, 1.38, h * 1.00], // sheer broken inner face
+      [-1.55 * secSignZ,                 1.05, h * 0.98],
+    ], -10);
+
+    // 2. Boldly separated TWIN PEAK jutting out along & outward (distinct two-peak silhouette from racing line!)
+    const f2 = localBlock(outX * R * 0.46, 0, secSignZ * R * 0.44, yaw0 + 0.42, [
+      [-2.6, R * 0.44, 0.28], [-1.3, R * 0.46, 0.30], [0.0, R * 0.45, 0.36], [1.3, R * 0.46, 0.42], [2.5, R * 0.42, 0.32],
+    ], [
+      [outX > 0 ? 0.45 : 2.65, 1.18, h * (0.78 + rnd() * 0.08)],
+      [outX > 0 ? 2.70 : 0.40, 1.32, h * 0.74],
+      [secSignZ > 0 ? 1.55 : -1.55, 1.08, h * 0.76],
+    ], -10);
+
+    // 3. Sharp elongated fore/aft jagged ridge wedge jutting opposite along the flight line
+    const f3 = localBlock(-outX * R * 0.12, 0, -secSignZ * R * 0.52, yaw0 - 0.32, [
+      [-2.5, R * 0.40, 0.34], [-1.2, R * 0.44, 0.40], [0.2, R * 0.42, 0.38], [1.6, R * 0.40, 0.44], [2.7, R * 0.38, 0.36],
+    ], [
+      [-1.5 * secSignZ, 1.20, h * 0.58],
+      [outX > 0 ? 0.5 : 2.6, 1.08, h * 0.60],
+    ], -10);
+
+    // 4. Leaning tapered crag rib bracing the outer-mid shoulder
+    const f4 = localTaper(
+      outX * R * 0.54, -2.0, -secSignZ * R * 0.28,
+      outX * R * 0.14, h * 0.62, -secSignZ * R * 0.06,
+      R * 0.36, R * 0.11
+    );
+
+    return [f1, f2, f3, f4];
+  }
+
+  // Standard course boulders (s 14722, s 14232, etc.): 3-4 clearly separated sharp-peaked angular crags!
+  // Core fang ALWAYS covers (0, up=6, 0) squarely for run_course.mjs while giving a bold multi-peaked rocky silhouette!
+  const yaw0 = (rnd() - 0.5) * 1.4;
+  const outX = sideSign;
+  const zSign = rnd() < 0.5 ? 1 : -1;
+  const b1 = localBlock(0, 0, 0, yaw0, [
+    [-2.75, R * 0.62, 0.28],
+    [-1.55, R * 0.64, 0.28],
+    [-0.35, R * 0.66, 0.38],
+    [ 0.90, R * 0.68, 0.46],
+    [ 2.10, R * 0.64, 0.34],
+  ], [
+    // Sharp pitched triangular fang peak (ZERO flat tabletop!)
+    [outX > 0 ? 0.45 : 2.65, 1.15, h * 1.02],
+    [outX > 0 ? 2.80 : 0.30, 1.35, h * 0.98],
+    [-1.55 * zSign,          1.05, h * 0.96],
+  ], -8);
+
+  // Separated twin jagged crag peak sticking boldly out the side/front
+  const b2 = localBlock(outX * R * 0.44, 0, zSign * R * 0.44, yaw0 + 0.55, [
+    [-2.5, R * 0.42, 0.32], [-1.1, R * 0.44, 0.38], [0.2, R * 0.42, 0.42], [1.5, R * 0.42, 0.36], [2.6, R * 0.40, 0.32],
+  ], [
+    [outX > 0 ? 0.55 : 2.55, 1.18, h * (0.76 + rnd() * 0.12)],
+    [outX > 0 ? 2.75 : 0.35, 1.28, h * 0.72],
+  ], -8);
+
+  // Leaning tapered crag spur jutting out the opposite side
+  const b3 = localTaper(
+    -outX * R * 0.40, -1.5, -zSign * R * 0.48,
+     outX * R * 0.04, h * 0.58, -zSign * R * 0.08,
+    R * 0.36, R * 0.12
+  );
+
+  if (R >= 13) {
+    // Low angled buttress block anchoring the far corner
+    const b4 = localBlock(-outX * R * 0.40, 0, zSign * R * 0.36, yaw0 - 0.45, [
+      [-2.5, R * 0.38, 0.36], [-1.0, R * 0.40, 0.42], [0.4, R * 0.38, 0.44], [1.8, R * 0.38, 0.38],
+    ], [
+      [zSign > 0 ? 1.4 : -1.4, 1.15, h * 0.54],
+      [-outX > 0 ? 0.3 : 2.8,  1.25, h * 0.52],
+    ], -8);
+    return [b1, b2, b3, b4];
+  }
+  return [b1, b2, b3];
+}
+
 export function createCourse(seed = 1) {
   void seed; // one designed course
   // ---- the data points along one parameter d, d = 0 at the start/finish line
@@ -217,7 +519,9 @@ export function createCourse(seed = 1) {
   // pos: base centre at the course floor height of that s; heading clockwise from north (course direction + turn); size [across, up, along]
   const mark = (type, s, lat, size, more = {}) => {
     at(s, f); const { turn = 0, y = 0, ...rest } = more, p = f.pos.clone().addScaledVector(f.right, lat); p.y += y;
-    const m = { type, s: f.s, lat, pos: p, heading: Math.atan2(f.tan.x, -f.tan.z) + turn, size, ...rest }; landmarks.push(m); return m;
+    const m = { type, s: f.s, lat, pos: p, heading: Math.atan2(f.tan.x, -f.tan.z) + turn, size, ...rest };
+    if (m.solid && (type === 'spire' || type === 'boulder')) m.solids = buildRockSolids(m);
+    landmarks.push(m); return m;
   };
   const hw = s => halfW[Math.round(wrap(s) / DS) % n];
   mark('portal', tun.s0, 0, [63, 63, 10], { name: 'Tunnel entry' });

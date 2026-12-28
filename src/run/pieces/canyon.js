@@ -1,8 +1,6 @@
-// Canyon walls, cohesive frosted snow/glacier floor, dominant muted blue-teal broad sloping
-// terraced & diagonally fractured glacial ice sheets with real 3D overhangs & strong L/R asymmetry,
-// WP3-matched dark alpine rock mainly above, broken overhanging snow/rock rim tucked >30 m under
-// WP3 terrain, natural mountain gorge mouth (zero blades/floating sheets), and chunky broken-slab
-// ice bridges (owner: WP4).
+// Canyon walls, wind-drifted frosted snow/glacier floor, stepped broken icy ledges & blocks,
+// dark fractured alpine rock upper gorge walls & rugged sloped rims (natural from above & below),
+// natural mountain gorge mouth (zero spikes/flat facets/straight floor edge), and deeply anchored ice bridges.
 // createCanyon(ctx, course, heights) -> { group, obstacles }
 import * as THREE from 'three';
 import { COMMON, OUT, PRECISION } from '../../core/glsl.js';
@@ -18,40 +16,55 @@ function fbm1(x) { return n1(x) * 0.56 + n1(x * 2.07 + 7.4) * 0.29 + n1(x * 4.19
 function tri1(x) { const f = x - Math.floor(x); return f < 0.5 ? f * 2 : (1 - f) * 2; }
 const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-// Broad angular glacial ice architecture:
-// 1) Large cleaved diagonal sloping ice sheets (~96 m period, 80% broad planar face + 20% sharp step break)
-// 2) Gently-sloping horizontal glacier strata shelves/benches (~28..38 m vertical spacing, 10..16 deg dip along s)
-// Gives chiseled, layered, overhanging glacier slabs matching f0204-f0240 — NEVER vertical curtains or small shards!
-function glacierSheet(s, yLocal, sideSign, seed) {
-  // Primary large diagonal cleavage plane (~28..38 deg slant, broad ~96 m sheets)
-  const diagSlope = (sideSign < 0 ? 0.68 : -0.62) + 0.14 * Math.sin(s * 0.0038 + seed);
-  const u1 = s + diagSlope * yLocal;
-  const phi1 = u1 / 96.0 + 0.24 * Math.sin(u1 / 210.0 + seed * 1.7) + seed * 0.41;
-  const id1 = Math.floor(phi1);
-  const f1 = phi1 - id1;
-  const amp1 = 0.65 + 0.35 * h1(id1 * 7.3 + seed * 3.1);
+// Large-scale broken glacier block plateau field along s for one stratum:
+// Returns crisp flat-faced chunky ice blocks (~30..62 m long) with sharp stepped breaks (~6..10 m),
+// irregular overhangs/ledges, and per-block vertical step jogs so big blocky shapes survive heavy speed blur!
+function brokenIceBlock(s, stepIdx, sideSign, seed) {
+  const period = 36.0 + (stepIdx % 3) * 11.0 + (stepIdx % 2) * 6.0 + (sideSign > 0 ? 5.0 : 0.0);
+  const phase = seed * 3.17 + stepIdx * 2.71 + (sideSign > 0 ? 7.1 : 1.3);
+  const u = (s + sideSign * stepIdx * 17.5) / period + 0.18 * Math.sin(s * 0.0058 + phase) + phase;
+  const id = Math.floor(u);
+  const f = u - id;
 
-  let d1;
-  if (f1 < 0.80) {
-    d1 = (1.0 - f1 / 0.80) * amp1;
+  // Crisp blocky plateau transition between adjacent broken glacier blocks
+  const vPrev = h1((id - 1) * 11.3 + stepIdx * 5.7 + seed * 2.9);
+  const vCur  = h1(id * 11.3 + stepIdx * 5.7 + seed * 2.9);
+  const vNext = h1((id + 1) * 11.3 + stepIdx * 5.7 + seed * 2.9);
+
+  let recess;
+  if (f < 0.12) {
+    const t = sm(0.0, 0.12, f);
+    recess = (vPrev + vCur) * 0.5 * (1 - t) + vCur * t;
+  } else if (f > 0.88) {
+    const t = sm(0.88, 1.0, f);
+    recess = vCur * (1 - t) + (vCur + vNext) * 0.5 * t;
   } else {
-    d1 = ((f1 - 0.80) / 0.20) * amp1;
+    const tilt = (h1(id * 19.7 + stepIdx * 3.1 + seed) - 0.5) * 0.28;
+    recess = vCur + (f - 0.5) * tilt;
   }
-  const edge1 = Math.exp(-Math.pow((f1 - 0.79) / 0.075, 2.0)) * amp1;
+  recess = Math.max(0.0, Math.min(1.0, recess));
 
-  // Gently-sloping terraced horizontal glacier strata benches (~30 m vertical period, slight dip along s)
-  const dip = (sideSign < 0 ? 0.12 : -0.14) + 0.05 * Math.cos(s * 0.0042 + seed * 2.1);
-  const vStr = (yLocal + dip * s) / 31.0 + 0.25 * Math.sin(s * 0.011 + seed * 3.7) + seed * 0.73;
-  const sid = Math.floor(vStr);
-  const fv = vStr - sid;
-  const ampS = 0.45 + 0.55 * h1(sid * 13.1 + seed * 4.7);
-  // Broad sloping shelf face (0..0.74) with an overhanging protruding lip around 0.74 and shadowed undercut above
-  const dShelf = (fv < 0.74 ? (1.0 - fv / 0.74) : (fv - 0.74) / 0.26) * ampS;
-  const edgeS = Math.exp(-Math.pow((fv - 0.73) / 0.095, 2.0)) * ampS;
+  // Secondary broader buttress swell (~92 m period) so entire gorge walls step in and out organically
+  const mu = s / 92.0 + phase * 0.43;
+  const macroId = Math.floor(mu);
+  const macroF = mu - macroId;
+  const mPrev = h1((macroId - 1) * 7.7 + seed * 5.3);
+  const mCur  = h1(macroId * 7.7 + seed * 5.3);
+  const mNext = h1((macroId + 1) * 7.7 + seed * 5.3);
+  let macroB = mCur;
+  if (macroF < 0.15) macroB = mPrev * (1 - sm(0, 0.15, macroF)) * 0.5 + mCur * (0.5 + 0.5 * sm(0, 0.15, macroF));
+  else if (macroF > 0.85) macroB = mCur * (1 - sm(0.85, 1, macroF) * 0.5) + mNext * sm(0.85, 1, macroF) * 0.5;
+
+  // Per-block vertical step height offset so horizontal ledges fracture jaggedly across vertical joints
+  const hJump = (h1(id * 23.1 + stepIdx * 9.3 + seed * 1.7) - 0.5) * 2.0;
+  // Crisp vertical joint seam near block boundaries (0..1)
+  const joint = 1.0 - sm(0.0, 0.12, Math.min(f, 1.0 - f));
 
   return {
-    depth: d1 * 0.64 + dShelf * 0.36,
-    edge: Math.min(1.25, edge1 * 0.78 + edgeS * 0.62),
+    depth: recess * 0.72 + macroB * 0.28,
+    hJump,
+    joint,
+    protrude: vCur < 0.42 ? 1.0 : 0.0,
   };
 }
 
@@ -64,8 +77,8 @@ function makeCanyonMat(ctx) {
     polygonOffsetUnits: -2,
     uniforms: { ...ctx.U },
     vertexShader: `
-      in vec4 aMeta;   // x=s (m), y=hNorm (0=floor, ~0.68=ice/rock, 1=rim), z=zone (0=floor,1=ice,2=ledge,3=rock,4=tuck), w=latNorm (-1..1)
-      in vec3 aRecess; // x=outward slab recess depth (m), y=protruding cleavage/shelf edge (0..1.25), z=mouthBlend (0=rock/snow mouth, 1=glacier gorge)
+      in vec4 aMeta;   // x=s (m), y=hNorm (0=floor..1=ceil), z=zone (1=ice, 2=rockWall, 3=rimSlope, 3.6=tuck), w=latNorm (-1..1)
+      in vec3 aRecess; // x=block recess depth (m), y=shelf undercut/joint AO (0..1), z=mouthBlend (0=mouth rock/snow, 1=glacier gorge)
       out vec3 vW;
       out vec3 vN;
       out vec4 vMeta;
@@ -97,199 +110,287 @@ function makeCanyonMat(ctx) {
         float zone = vMeta.z;
         float latN = vMeta.w;
         float recess = vRecess.x;
-        float edgeLip = vRecess.y;
+        float jointShade = vRecess.y;
         float mouthB = vRecess.z;
 
-        // Match WP3 terrain alpine lighting (neutralised sun + cool glacial-blue sky ambient!)
+        // Match terrain.js alpine lighting & new muted grey-blue shade colour, with dusty glacial slate-blue on ice
         vec3 rawKey = atmoKeyLight(vW) / PI;
         vec3 key = rawKey * vec3(0.95, 1.00, 1.08);
-        vec3 amb = atmoAmbient(Nsmooth) * vec3(0.70, 0.94, 1.42);
+        vec3 ambBase = atmoAmbient(Nsmooth);
+        vec3 ambSnow = ambBase * vec3(0.53, 0.52, 0.66);
+        vec3 ambRock = ambBase * vec3(0.65, 0.73, 0.95);
+        vec3 ambIce  = ambBase * vec3(0.66, 0.78, 0.98);
+        vec3 bounceSnow = rawKey * vec3(0.51, 0.51, 0.66) * 0.032;
+        vec3 bounceIce  = rawKey * vec3(0.38, 0.50, 0.68) * 0.046;
 
-        // Deep glacial gorge AO: rich dark-blue depth down low & inside recessed overhangs, bright upper crests
-        float gorgeAO = mix(0.50, 1.04, smoothstep(0.0, 0.95, hN));
-        float recessAO = mix(1.0, 0.46, smoothstep(0.8, 10.5, recess));
-        float highSun = smoothstep(0.28, 0.92, hN);
+        // Deeper dramatic gorge shade down low & inside recessed stepped blocks (matches video f0208-f0235!)
+        float gorgeAO = mix(0.52, 1.00, smoothstep(0.0, 0.88, hN));
+        float recessAO = mix(1.0, 0.48, smoothstep(0.5, 5.5, recess)) * (1.0 - jointShade * 0.30);
+        float highSun = smoothstep(0.28, 0.90, hN);
 
-        // Sloping layered glacial coordinates (primarily horizontal/gently-sloping + diagonal breaks — ZERO vertical stripes!)
+        // Large-scale geological & glacial coordinates (bold 20-70 m forms that survive heavy speed blur!)
         float sideSign = latN < 0.0 ? -1.0 : 1.0;
-        float strataY  = vW.y * 0.042 + sideSign * s * 0.0065;
-        float diagU    = s * 0.014 + sideSign * vW.y * 0.018;
-        float diagV    = s * 0.008 - sideSign * vW.y * 0.024;
-        float macro    = vnoise(vec2(s * 0.0085, strataY * 0.45));
-        float sheetN   = vnoise(vec2(diagU * 1.15, strataY * 1.15)) * 0.65 + vnoise(vec2(diagU * 2.3, strataY * 2.3)) * 0.35;
+        float strataY = vW.y * 0.038 + sideSign * s * 0.0042;
+        float macro  = vnoise(vec2(s * 0.0085, strataY * 0.50));
+        float blockN = vnoise(vec2(s * 0.024 + sideSign * 3.7, strataY * 1.25));
+        float medN   = vnoise(vec2(s * 0.056 + vW.y * 0.018, vW.y * 0.058));
 
-        // Organic sloping transition between dominant lower ice sheets and towering dark alpine rock above
-        float zoneWarp = (macro - 0.5) * 0.58 + (sheetN - 0.5) * 0.26;
-        float zEff = zone + zoneWarp * smoothstep(0.35, 0.78, zone) * (1.0 - smoothstep(3.15, 3.72, zone));
+        // Organic jagged boundary between dominant glacial ice wall (zone 1) and upper dark alpine rock cliff (zone 2+)
+        float zoneWarp = (macro - 0.5) * 0.58 + (blockN - 0.5) * 0.32;
+        float zEff = zone + zoneWarp * smoothstep(0.75, 1.25, zone) * (1.0 - smoothstep(2.40, 2.95, zone));
 
-        float wFloor = 1.0 - smoothstep(0.08, 0.42, zEff);
-        float wIce   = smoothstep(0.14, 0.50, zEff) * (1.0 - smoothstep(1.62, 2.22, zEff));
-        float wLedge = smoothstep(1.58, 2.00, zEff) * (1.0 - smoothstep(2.18, 2.58, zEff));
-        float wRock  = smoothstep(2.06, 2.60, zEff) * (1.0 - smoothstep(3.38, 3.86, zone));
-        float wRim   = smoothstep(3.38, 3.86, zone);
+        float wIce  = 1.0 - smoothstep(1.42, 1.84, zEff);
+        float wRock = smoothstep(1.42, 1.84, zEff) * (1.0 - smoothstep(2.60, 3.05, zEff));
+        float wRim  = smoothstep(2.60, 3.05, zEff);
 
-        vec3 snowSunAlb = vec3(0.86, 0.89, 0.93) * (0.95 + 0.06 * macro);
+        vec3 snowAlbBase = vec3(0.84, 0.88, 0.92) * (0.94 + 0.08 * macro);
         vec3 colSum = vec3(0.0);
 
-        // 1) COHESIVE TACTILE WIND-PACKED SNOW & FROSTED GLACIER FLOOR (matches f0204-f0240!)
-        if (wFloor > 0.005) {
-          float driftL = vnoise(vec2(s * 0.011, latN * 2.2));
-          float driftS = vnoise(vec2(s * 0.036, latN * 5.2 + driftL * 1.2));
-          float fineS  = vnoise(vec2(s * 0.085, latN * 12.0 + driftS * 0.9));
-          // Delicate thin wind-scoured glacier hairline cracks
-          float fCrk = abs(fract(s * 0.015 + latN * 0.68 + (driftL - 0.5) * 0.80) - 0.5);
-          float fCrack = (1.0 - smoothstep(0.006, 0.020, fCrk)) * smoothstep(0.42, 0.76, driftS) * 0.42;
-          float cove = smoothstep(0.56, 0.98, abs(latN) + (driftL - 0.5) * 0.20);
-
-          // Matte-satin packed snow in cool blue gorge shadow with organic icy wind-scoured patches
-          vec3 packSnow = vec3(0.64, 0.73, 0.80) * (0.86 + 0.22 * driftL + 0.12 * (driftS - 0.5) + 0.06 * (fineS - 0.5));
-          vec3 windIce  = vec3(0.20, 0.36, 0.44) * (0.86 + 0.24 * driftS);
-          vec3 coveIce  = vec3(0.12, 0.26, 0.34) * (0.86 + 0.20 * driftS);
-
-          float iceReveal = smoothstep(0.40, 0.76, driftL * 0.50 + driftS * 0.40 + fineS * 0.10) * 0.56;
-          vec3 gorgeFloor = mix(packSnow, windIce, iceReveal);
-          gorgeFloor = mix(gorgeFloor, vec3(0.78, 0.87, 0.92), fCrack * 1.15);
-          gorgeFloor = mix(gorgeFloor, coveIce, cove * 0.66);
-          vec3 floorAlb = mix(snowSunAlb, gorgeFloor, mouthB);
-
-          vec3 nFloor = normalize(Nsmooth + vec3((driftS - 0.5) * 0.22 + (fineS - 0.5) * 0.10, 0.0, (driftL - 0.5) * 0.18));
-          float ndlF = max(dot(nFloor, uKeyDir), 0.0);
-          float floorSun = mix(1.0, 0.16 + 0.24 * smoothstep(0.22, 0.88, driftL - latN * 0.20), mouthB);
-          vec3 floorAmb = amb * mix(vec3(0.98), vec3(0.86, 0.96, 1.00) * mix(0.84, 0.66, cove), mouthB);
-          vec3 cFloor = floorAlb * (key * ndlF * floorSun + floorAmb);
-
-          float fresF = pow(1.0 - max(dot(nFloor, V), 0.0), 4.0);
-          cFloor += vec3(0.05, 0.14, 0.18) * fresF * 0.16 * iceReveal * mouthB;
-          colSum += cFloor * wFloor;
-        }
-
-        // 2) DOMINANT MUTED BLUE-TEAL SLOPING TERRACED GLACIAL ICE SHEETS (matches f0204-f0240 — NO electric cobalt!)
+        // 1) LAYERED STEPPED BROKEN GLACIAL ICE BLOCKS (organic fractured ice, NO brick grid, NO bright veins!)
         if (wIce > 0.005) {
-          // Bold chiseled planar glacier facets (0.64 Nflat on square 8x11 m quads -> broad sloping slabs, ZERO vertical curtains!)
-          vec3 Nslab = normalize(mix(Nsmooth, Nflat, 0.64));
+          // Moderate flat-facet weight avoids blocky low-poly triangles while preserving chiseled 3D step silhouettes
+          float flatW = mix(0.20, 0.46, smoothstep(0.08, 0.58, mouthB));
+          vec3 Nslab = normalize(mix(Nsmooth, Nflat, flatW));
 
-          // Layered horizontal/gently-sloping glacial compression strata + crisp diagonal fracture cleavage
-          float sBand = vnoise(vec2(s * 0.017, strataY * 2.1));
-          float detailB = vnoise(vec2(s * 0.040 + 2.3, strataY * 4.5));
-          float strataWave = sin(strataY * 4.4 + sBand * 2.3) * 0.5 + 0.5;
-          float shelfLine = 1.0 - smoothstep(0.02, 0.11, abs(fract(strataY * 0.70 + (sBand - 0.5) * 0.22) - 0.5));
-          float shelfLip  = 1.0 - smoothstep(0.015, 0.085, abs(fract(strataY * 0.70 + (sBand - 0.5) * 0.22) - 0.42));
+          // Multi-scale dipping glacial compression strata (broad frosted-blue layers alternating with deep glassy bands!)
+          float wWarp = (macro - 0.5) * 1.45 + (blockN - 0.5) * 0.55;
+          float sDip1 = strataY * 1.95 + wWarp * 0.72;
+          float strataBroad = vnoise(vec2(s * 0.014 + wWarp * 0.3, sDip1));
+          float strataMed   = vnoise(vec2(s * 0.036 - wWarp * 0.4, strataY * 4.40 - sideSign * s * 0.011 + (blockN - 0.5) * 1.15));
+          float strataMix   = smoothstep(0.14, 0.86, strataBroad * 0.58 + strataMed * 0.42);
 
-          // Crisp diagonal fracture cleavage breaks cutting cleanly across broad sloping ice sheets
-          float pDiag = fract(diagU * 0.34 + (sheetN - 0.5) * 0.26);
-          float diagCrease = 1.0 - smoothstep(0.012, 0.072, abs(pDiag - 0.50));
-          float diagFrost  = 1.0 - smoothstep(0.010, 0.058, abs(pDiag - 0.44));
+          // Organic irregular angular ice cleavage planes (steep discontinuous shear fractures -> ZERO brick grid!)
+          float qShear1 = s * 0.029 - sideSign * vW.y * 0.0085 + (macro - 0.5) * 1.1;
+          float fLine1  = 1.0 - abs(vnoise(vec2(qShear1, vW.y * 0.014 + macro * 0.6)) * 2.0 - 1.0);
+          float fMask1  = smoothstep(0.24, 0.72, macro * 0.55 + blockN * 0.45);
+          float shearCrk = smoothstep(0.70, 0.96, fLine1) * fMask1 * 0.88;
 
-          // Secondary cross-fracture joints breaking sheets into broad angular glacier blocks
-          float pCross = fract(diagV * 0.38 + (macro - 0.5) * 0.28);
-          float crossCrk = (1.0 - smoothstep(0.008, 0.048, abs(pCross - 0.50))) * 0.58;
+          // Horizontal chipped ice shelf crevices (discontinuous & warped -> natural broken strata breaks!)
+          float hLine = 1.0 - abs(vnoise(vec2(s * 0.018 + wWarp * 0.4, strataY * 2.6 + (medN - 0.5) * 0.4)) * 2.0 - 1.0);
+          float hCrk  = smoothstep(0.73, 0.96, hLine) * (0.45 + 0.55 * blockN);
 
+          // Broad angular fractured-slab facet variation (reuses blockN/medN/strataBroad -> fast & sharp!)
+          float slabFacet = smoothstep(0.18, 0.82, blockN * 0.54 + strataBroad * 0.24 + medN * 0.22);
+
+          // Crisp chiseled ice normal relief (organic cleaved glacier ice faces, NEVER smooth plastic!)
           vec3 tang = normalize(cross(vec3(0.0, 1.0, 0.0), Nslab) + vec3(1e-4));
           vec3 nIce = normalize(Nslab
-            + tang * ((sheetN - 0.5) * 0.40 + (diagFrost - diagCrease) * 0.44)
-            + vec3(0.0, (strataWave - 0.5) * 0.38 + (shelfLip - shelfLine) * 0.46 + (detailB - 0.5) * 0.16, 0.0));
+            + tang * ((slabFacet - 0.5) * 0.62 + (medN - 0.5) * 0.36 - shearCrk * 0.46)
+            + vec3(0.0, (strataMix - 0.5) * 0.52 - hCrk * 0.44 + (medN - 0.5) * 0.16, 0.0));
 
-          // Authentic MUTED dusty blue-teal glacier palette calibrated directly to video f0204-f0240!
-          // (Balanced green-to-blue ratio so shadow walls read glacial blue-teal, NOT electric royal cobalt!)
-          vec3 iceAbyss  = vec3(0.022, 0.088, 0.124);
-          vec3 iceDeep   = vec3(0.056, 0.175, 0.226);
-          vec3 iceBody   = vec3(0.126, 0.292, 0.352);
-          vec3 iceLight  = vec3(0.268, 0.462, 0.518);
-          vec3 iceFrost  = vec3(0.750, 0.840, 0.885);
+          // Calibrated dusty glacial steel-blue / muted teal palette matching video f0208, f0214, f0224, f0235!
+          vec3 iceAbyss = vec3(0.028, 0.056, 0.088);
+          vec3 iceDeep  = vec3(0.082, 0.148, 0.212);
+          vec3 iceBody  = vec3(0.168, 0.278, 0.365);
+          vec3 iceLight = vec3(0.315, 0.445, 0.535);
+          vec3 iceFrost = vec3(0.665, 0.745, 0.815);
 
-          float sheetTone = smoothstep(0.16, 0.84, sBand * 0.45 + strataWave * 0.35 + sheetN * 0.20);
-          float recShade = smoothstep(1.2, 10.0, recess);
-          vec3 iceAlb = mix(iceDeep, iceBody, mix(0.22, 1.0, sheetTone) * mix(1.0, 0.38, recShade));
-          iceAlb = mix(iceAlb, iceLight, smoothstep(0.44, 0.86, strataWave * 0.52 + hN * 0.48) * 0.48 * (1.0 - recShade * 0.55));
+          float blockTone = smoothstep(0.10, 0.90, strataMix * 0.44 + slabFacet * 0.38 + medN * 0.18);
+          float recShade = smoothstep(0.6, 5.4, recess);
+          vec3 iceAlb = mix(iceDeep, iceBody, mix(0.24, 1.0, blockTone) * mix(1.0, 0.44, recShade));
+          // Broad frosty-blue horizontal glacial layers & sunlit fractured faces (NO bright glowing veins!)
+          float broadLayer = smoothstep(0.44, 0.84, strataMix * 0.58 + slabFacet * 0.26 + hN * 0.16);
+          iceAlb = mix(iceAlb, iceLight, broadLayer * 0.52 * (1.0 - recShade * 0.40));
 
-          // Deep muted teal-slate crevices inside diagonal cleavage breaks & terraced shelf undercuts
-          float darkCrev = clamp(diagCrease * 0.78 + shelfLine * 0.66 + crossCrk * 0.48, 0.0, 1.0);
+          // Deep dark slate-navy crevices inside discontinuous shear fractures, broken strata breaks & overhanging undercuts
+          float underFace = smoothstep(0.04, -0.32, Nsmooth.y);
+          float darkCrev = clamp(hCrk * 0.64 + shearCrk * 0.68 + jointShade * 0.52 + underFace * 0.55, 0.0, 1.0);
           iceAlb = mix(iceAlb, iceAbyss, darkCrev * 0.74);
 
-          // Crisp bright frosted ice ridges along protruding slab edges & diagonal breaks
-          float frostEdge = clamp(edgeLip * 0.84 + diagFrost * 0.64 + shelfLip * 0.62, 0.0, 1.0);
-          iceAlb = mix(iceAlb, iceFrost, frostEdge * 0.56);
+          // Crisp frosted rime/snow on stepped horizontal ledges (using Nsmooth.y -> ZERO isolated flat white triangles!)
+          float upLedge = smoothstep(0.20, 0.60, Nsmooth.y + (strataBroad - 0.5) * 0.22 + (medN - 0.5) * 0.14);
+          float benchSnow = smoothstep(0.46, 0.78, Nsmooth.y + (blockN - 0.5) * 0.20) * (1.0 - shearCrk * 0.65);
+          iceAlb = mix(iceAlb, iceFrost, upLedge * 0.62);
+          iceAlb = mix(iceAlb, snowAlbBase * 0.92, benchSnow * 0.74);
 
-          // Snow dusting ONLY on genuine upward-facing broad terraced glacier benches (Nsmooth.y -> ZERO speckle!)
-          float benchSnow = smoothstep(0.56, 0.80, Nsmooth.y + (macro - 0.5) * 0.14);
-          iceAlb = mix(iceAlb, vec3(0.82, 0.86, 0.91), benchSnow * 0.86);
+          // Natural mountain gorge-mouth blend (Item 7): rock + snow shoulder smoothly transitioning into glacier ice!
+          vec3 mouthRock = mix(vec3(0.088, 0.094, 0.106), vec3(0.168, 0.172, 0.180), blockTone);
+          float baseSnowDrift = (1.0 - smoothstep(0.02, 0.20, hN)) * (1.0 - smoothstep(0.0, 0.52, mouthB)) * 0.70;
+          float mouthSnow = clamp(smoothstep(0.52, 0.80, Nsmooth.y + (macro - 0.5) * 0.22) * 0.65 + baseSnowDrift, 0.0, 0.90);
+          vec3 mouthAlb = mix(mouthRock, snowAlbBase * 0.88, mouthSnow);
+          float icePresence = smoothstep(0.02, 0.52, mouthB);
+          iceAlb = mix(mouthAlb, iceAlb, icePresence);
 
-          // Natural mountain gorge-mouth blend (WP3-matched alpine rock + snow drifts at entrance -> glacier ice inside!)
-          vec3 mouthRock = mix(vec3(0.054, 0.056, 0.064), vec3(0.122, 0.118, 0.114), sheetTone);
-          float mouthSnow = smoothstep(0.28, 0.62, Nsmooth.y + (macro - 0.5) * 0.24 + (1.0 - smoothstep(0.0, 0.22, mouthB)) * 0.45);
-          vec3 mouthAlb = mix(mouthRock, snowSunAlb, mouthSnow);
-          iceAlb = mix(mouthAlb, iceAlb, smoothstep(0.08, 0.68, mouthB));
-
-          // High-contrast glacial lighting: blue-teal depth in shadow + bright sunlit facets & edges!
-          // (Avoid double-tinting blue: amb already carries WP3's cool sky tint vec3(0.70, 0.94, 1.42)!)
+          // High-contrast moody glacial canyon lighting: dark shadowed gorge depth + crisp lit fractured facets!
           float ndl = max(dot(nIce, uKeyDir), 0.0);
-          float sunAccess = smoothstep(0.08, 0.80, hN) * 0.74 + edgeLip * 0.30;
-          float sunHit = clamp(sunAccess * (0.20 + 0.80 * ndl), 0.0, 1.0);
-          vec3 ambIce = amb * gorgeAO * recessAO * mix(vec3(0.92, 1.04, 0.96), vec3(0.78, 0.98, 1.02), recShade);
-          vec3 iceDiff = iceAlb * (key * ndl * sunHit * 1.24 + ambIce * (1.0 - darkCrev * 0.32));
+          float sunAccess = smoothstep(0.14, 0.86, hN) * 0.66 + upLedge * 0.26;
+          float sunHit = clamp(sunAccess * (0.18 + 0.82 * ndl), 0.0, 1.0) * mix(0.45, 1.0, icePresence);
+          vec3 ambUse = mix(mix(ambRock, ambSnow, mouthSnow), mix(ambIce, ambSnow, benchSnow * 0.58), icePresence);
+          vec3 iceBounce = mix(bounceSnow, bounceIce, icePresence * (1.0 - benchSnow * 0.7)) * gorgeAO * (0.60 + 0.40 * (1.0 - recShade));
+          vec3 iceDiff = iceAlb * (key * ndl * sunHit * 1.12 + ambUse * gorgeAO * recessAO * (1.0 - darkCrev * 0.24) + iceBounce);
 
-          // Bright turquoise-frost edge rim & gentle internal translucency on sunlit protruding lips
-          vec3 sss = vec3(0.042, 0.168, 0.202) * (0.14 + 0.58 * frostEdge) * sunHit * (1.0 - benchSnow) * smoothstep(0.18, 0.68, mouthB);
-
-          // Crisp sunlit crystalline edge glint + fast analytical grazing sky sheen (no per-pixel atmoSky ray march!)
-          float fres = pow(1.0 - max(dot(nIce, V), 0.0), 4.0);
+          // Restrained internal glacier translucency + crisp crystalline glint on fractured facets (zero neon veins!)
+          vec3 glacierGlow = vec3(0.022, 0.052, 0.080) * (0.28 + 0.72 * broadLayer) * (1.0 - darkCrev * 0.78) * (1.0 - benchSnow) * gorgeAO * icePresence;
           vec3 Hi = normalize(V + uKeyDir);
-          float iceSpec = pow(max(dot(nIce, Hi), 0.0), 26.0) * 0.24 * sunHit * (1.0 - benchSnow);
-          vec3 R = reflect(-V, nIce);
-          vec3 skyRefl = mix(vec3(0.40, 0.60, 0.82), vec3(0.12, 0.30, 0.64), smoothstep(0.0, 0.65, max(R.y, 0.0)))
-                       * fres * 0.08 * gorgeAO * (1.0 - benchSnow * 0.80) * smoothstep(0.25, 0.75, mouthB);
+          float iceSpec = pow(max(dot(nIce, Hi), 0.0), 28.0) * 0.20 * sunHit * (1.0 - benchSnow) * icePresence;
+          float fres = pow(1.0 - max(dot(nIce, V), 0.0), 4.0);
+          vec3 iceRimGlint = vec3(0.20, 0.30, 0.42) * fres * 0.08 * gorgeAO * (1.0 - benchSnow * 0.85) * icePresence;
 
-          colSum += (iceDiff + sss + key * iceSpec + skyRefl) * wIce;
+          colSum += (iceDiff + glacierGlow + key * iceSpec + iceRimGlint) * wIce;
         }
 
-        // 3) BROKEN SNOW-FROSTED OVERHANGING LEDGE between dominant blue-teal ice and towering dark alpine rock
-        if (wLedge > 0.005) {
-          vec3 Nl = normalize(mix(Nsmooth, Nflat, 0.48));
-          float ledgeSnow = smoothstep(0.30, 0.66, Nsmooth.y + (macro - 0.5) * 0.22);
-          vec3 lAlb = mix(vec3(0.062, 0.072, 0.088), snowSunAlb * 0.94, ledgeSnow);
-          float ndlL = max(dot(Nl, uKeyDir), 0.0);
-          colSum += lAlb * (key * ndlL * (0.24 + 0.58 * highSun) + amb * gorgeAO * recessAO) * wLedge;
-        }
+        // 2) UPPER DARK CRAGGY ALPINE ROCK CLIFF & RIM (matches terrain.js dark fractured slate so above-ceiling seam vanishes!)
+        if (wRock + wRim > 0.005) {
+          float wAllRock = wRock + wRim;
+          float flatR = mix(0.32, 0.72, smoothstep(0.08, 0.55, mouthB));
+          vec3 Nrock = normalize(mix(Nsmooth, Nflat, flatR));
+          // World-space slanted geological strata & steep vertical fractures matching terrain.js ROCK_BAKE!
+          float rStrata1 = vnoise(vec2(s * 0.015, vW.y * 0.028 + sideSign * s * 0.0055));
+          float rVert1   = 1.0 - abs(vnoise(vec2(s * 0.042 + vW.y * 0.006, vW.y * 0.016)) * 2.0 - 1.0);
+          float rCrk     = smoothstep(0.62, 0.94, rVert1) * 0.88;
+          float rFacet   = smoothstep(0.14, 0.86, rStrata1 * 0.54 + blockN * 0.24 + medN * 0.22);
 
-        // 4) UPPER DARK ANGULAR ALPINE ROCK (matches WP3 terrain.js rock & video f0182-f0240 — ZERO speckle!)
-        if (wRock > 0.005) {
-          vec3 Nrock = normalize(mix(Nsmooth, Nflat, 0.64));
-          // Broad low-frequency angular crags & gently-tilted strata matching WP3's mountain cliffs
-          float rMacro = vnoise(vec2(s * 0.011, vW.y * 0.014));
-          float rRib   = vnoise(vec2(s * 0.024 + vW.y * 0.006, vW.y * 0.010));
-          float rStrata = sin(vW.y * 0.095 + sideSign * s * 0.014 + rMacro * 2.8) * 0.5 + 0.5;
+          // Calibrated to terrain.js rockDark/rockMid/rockWarm with rich dark charcoal depth on steep gorge walls!
+          vec3 rDark = vec3(0.060, 0.066, 0.078);
+          vec3 rMid  = vec3(0.132, 0.130, 0.136);
+          vec3 rWarm = vec3(0.192, 0.184, 0.176);
+          vec3 rockAlb = mix(rDark, rMid, rFacet);
+          rockAlb = mix(rockAlb, rWarm, smoothstep(0.50, 0.86, rFacet) * 0.36);
+          rockAlb *= (1.0 - rCrk * 0.46);
 
-          // Exact WP3 grey-brown / cool alpine slate rock palette
-          vec3 rDark = vec3(0.046, 0.048, 0.055);
-          vec3 rMid  = vec3(0.104, 0.101, 0.100);
-          vec3 rLit  = vec3(0.152, 0.143, 0.137);
-          vec3 rockAlb = mix(rDark, rMid, smoothstep(0.18, 0.82, rMacro * 0.58 + rRib * 0.42));
-          rockAlb = mix(rockAlb, rLit, smoothstep(0.55, 0.88, rStrata) * 0.34);
+          // Predominantly dark craggy alpine rock along the gorge rim with ONLY patchy irregular drifted snow pockets
+          // (using world-space macro breakup + Nsmooth.y -> ZERO straight pale snow band along the rim from above!)
+          float snowPatchN = vnoise(vec2(vW.x * 0.014 + 2.3, vW.z * 0.014 - 5.1));
+          float rockSnowScore = Nsmooth.y * 0.88 + (snowPatchN - 0.5) * 0.74 + (medN - 0.5) * 0.28 - rCrk * 0.42 - 0.18;
+          float rockSnow = smoothstep(0.50, 0.58, rockSnowScore);
+          vec3 albR = mix(rockAlb, snowAlbBase * 0.94, rockSnow);
 
-          // Snow ONLY on genuine broad upward-facing ledges & overhanging cornices (zero black-and-white speckle!)
-          float rockSnow = smoothstep(0.50, 0.76, Nsmooth.y + (rMacro - 0.5) * 0.24);
-          rockAlb = mix(rockAlb, snowSunAlb * 0.95, rockSnow);
-
-          vec3 tang = normalize(cross(vec3(0.0, 1.0, 0.0), Nrock) + vec3(1e-4));
-          vec3 nR = normalize(Nrock + tang * ((rRib - 0.5) * 0.48) + vec3(0.0, (rStrata - 0.5) * 0.22, 0.0));
+          vec3 tangR = normalize(cross(vec3(0.0, 1.0, 0.0), Nrock) + vec3(1e-4));
+          vec3 nR = normalize(Nrock
+            + tangR * ((rVert1 - 0.5) * 0.52 - rCrk * 0.38 + (medN - 0.5) * 0.24)
+            + vec3(0.0, (rStrata1 - 0.5) * 0.48 + (medN - 0.5) * 0.20, 0.0));
           float ndlR = max(dot(nR, uKeyDir), 0.0);
-          colSum += rockAlb * (key * ndlR * mix(0.24, 0.92, highSun) + amb * gorgeAO * recessAO) * wRock;
+          // Match terrain.js shaded rock + shaded snow lighting so canyon rim merges invisibly into terrain cliffs!
+          float aoR = mix(gorgeAO * recessAO, mix(0.76, 0.96, snowPatchN), wRim / wAllRock);
+          vec3 ambR = mix(ambRock, ambSnow, rockSnow) * aoR;
+          vec3 rockFill = vec3(0.009, 0.013, 0.021) * (1.0 - rockSnow) * aoR;
+          float sunR = mix(0.20, 0.74, highSun) * mix(1.0, 0.70, wRim / wAllRock);
+          colSum += (albR * (key * ndlR * sunR + ambR + bounceSnow * aoR) + rockFill) * wAllRock;
         }
 
-        // 5) BROKEN OVERHANGING SNOW/ROCK RIM & OUTER TUCK SKIRT (plunges >30 m under WP3 terrain)
-        if (wRim > 0.005) {
-          float rimRock = smoothstep(0.56, 0.24, Nsmooth.y + (macro - 0.5) * 0.28);
-          vec3 rimAlb = mix(snowSunAlb, vec3(0.088, 0.088, 0.092), rimRock * 0.88);
-          colSum += rimAlb * (key * max(dot(Nsmooth, uKeyDir), 0.0) + amb * 0.96) * wRim;
-        }
-
-        float wSum = max(wFloor + wIce + wLedge + wRock + wRim, 1e-4);
+        float wSum = max(wIce + wRock + wRim, 1e-4);
         vec3 col = colSum / wSum;
-        float heat = mix(0.34, 0.46, wRock / wSum);
+        float heat = mix(0.34, 0.48, (wRock + wRim) / wSum);
 
         vec3 outC = atmoApply(col, vW);
         oColor = vec4(outC, 1.0);
         oData = vec4(heatApply(heat, vW - uCamPos), length(vW - uCamPos) * 0.001, 0.0, 1.0);
+      }
+    `,
+  });
+}
+
+// Feathered wind-drifted snow & scoured glacier canyon floor ribbon:
+// - Broad, soft-edged wind-swept snow drift tongues & darker blue-slate scoured ice troughs (35-100 m scale!)
+// - Matches terrain.js new shade colour (~82,102,134 shaded snow on screen) + video f0208-f0235 contrast
+// - Blends organically into valley snow over ~76 m at entry & exit (Item 7: zero straight floor edge!)
+function makeCanyonFloorMat(ctx) {
+  return new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    transparent: true,
+    premultipliedAlpha: true,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    side: THREE.FrontSide,
+    uniforms: { ...ctx.U },
+    vertexShader: `
+      in vec4 aMeta; // x=s (m), y=sLocal (m from seg.s0), z=segLen (m), w=latNorm (-1..1)
+      out vec3 vW;
+      out vec3 vN;
+      out vec4 vMeta;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vW = wp.xyz;
+        vN = normalize(mat3(modelMatrix) * normal);
+        vMeta = aMeta;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: PRECISION + `
+      uniform vec3 uCamPos;
+      in vec3 vW;
+      in vec3 vN;
+      in vec4 vMeta;
+      ` + OUT + COMMON + ATMO_GLSL + `
+      // Fast single-pass wind-swept canyon snow drift field (5 vnoise total, analytical directional slope from coarse taps!)
+      void main() {
+        float s = vMeta.x;
+        float sLocal = vMeta.y;
+        float segLen = max(vMeta.z, 1.0);
+        float latN = vMeta.w;
+
+        // Organic wind-drift feathering over ~76 m at entry & exit -> ZERO hard straight floor edge!
+        float driftL = vnoise(vec2(s * 0.010, latN * 2.1));
+        float driftS = vnoise(vec2(s * 0.032, latN * 4.8 + driftL * 1.2));
+        float edgeWobble = (driftL - 0.5) * 34.0 + (driftS - 0.5) * 14.0 - (1.0 - latN * latN) * 12.0;
+        float entryA = smoothstep(0.0, 1.0, (sLocal - 4.0 + edgeWobble) / 76.0);
+        float exitA  = smoothstep(0.0, 1.0, (segLen - sLocal - 4.0 + edgeWobble) / 76.0);
+        float alpha = entryA * exitA;
+        if (alpha < 0.004) discard;
+
+        vec3 Nsmooth = normalize(vN);
+        vec3 V = normalize(uCamPos - vW);
+        vec3 rawKey = atmoKeyLight(vW) / PI;
+        vec3 key = rawKey * vec3(0.95, 1.00, 1.08);
+        // Lead-matched shaded snow ambient (terrain.js: ~82,102,134 shaded snow on screen, NOT neon blue!)
+        vec3 ambSnow = atmoAmbient(Nsmooth) * vec3(0.53, 0.54, 0.68);
+        vec3 ambIce  = atmoAmbient(Nsmooth) * vec3(0.56, 0.72, 0.92);
+        vec3 bounce  = rawKey * vec3(0.51, 0.51, 0.66) * 0.030;
+
+        // Elongated wind-swept diagonal snow drift tongues (~55-120 m along s, ~18-32 m wide) in 3 noise taps!
+        float w1 = (driftL - 0.5) * 1.45;
+        vec2 pA = vec2(s * 0.0078 + latN * 0.72 + w1 * 0.40, latN * 1.65 - s * 0.0032 + (driftS - 0.5) * 0.28);
+        vec2 pB = vec2(s * 0.0165 - latN * 0.55 + (driftS - 0.5) * 0.25, latN * 2.85 + s * 0.0062 + w1 * 0.26);
+        float dBig = vnoise(pA);
+        float dMed = vnoise(pB);
+        float hC = dBig * 0.58 + dMed * 0.30 + driftS * 0.12;
+        // Fast single-tap directional slope for windward vs leeward drift shading (saves 10 vnoise calls per pixel!)
+        float gS = (dBig - vnoise(pA + vec2(0.06, -0.025))) * 2.1;
+        float gL = (dMed - driftL) * 0.85;
+
+        // Asymmetric wind-packed snow drifts piled along wall bases vs darker wind-scoured ice coves
+        float wallBankBias = vnoise(vec2(s * 0.0078 + (latN < 0.0 ? 2.1 : 9.4), 1.7));
+        float nearWall = smoothstep(0.56, 0.97, abs(latN) + (driftL - 0.5) * 0.26);
+        float wallSnowBank = nearWall * smoothstep(0.40, 0.74, wallBankBias);
+        float wallIceCove  = nearWall * (1.0 - smoothstep(0.30, 0.62, wallBankBias));
+
+        // Broad soft snow-drift banks (~50% coverage) over darker blue-slate wind-scoured glacier ice troughs!
+        float driftMask = clamp(smoothstep(0.35, 0.66, hC) + wallSnowBank * 0.42 - wallIceCove * 0.52, 0.0, 1.0);
+        float swellShade = smoothstep(0.28, 0.78, hC);
+
+        // Cool shaded canyon snow drifts (~88-124 on screen) + darker scoured glacier ice channels (~52-80)!
+        vec3 driftSnow  = vec3(0.76, 0.81, 0.87) * (0.86 + 0.18 * swellShade + 0.06 * (driftS - 0.5));
+        vec3 scouredIce = vec3(0.18, 0.31, 0.42) * (0.84 + 0.24 * driftS);
+        vec3 deepTrough = vec3(0.10, 0.20, 0.30);
+        vec3 iceBase = mix(deepTrough, scouredIce, smoothstep(0.18, 0.62, hC) * (1.0 - wallIceCove * 0.55));
+
+        float gorgePresence = smoothstep(0.12, 0.82, alpha);
+        float effDrift = mix(1.0, driftMask, gorgePresence);
+        vec3 floorAlb = mix(iceBase, driftSnow, effDrift);
+
+        // Soft directional slope relief across windward vs leeward drift faces
+        vec3 nFloor = normalize(Nsmooth + vec3(gL * 0.28, 0.0, gS * 0.28));
+        float ndlF = max(dot(nFloor, uKeyDir), 0.0);
+        float driftSun = 0.05 + 0.15 * smoothstep(0.35, 0.84, hC);
+        float floorAO = mix(0.90, 0.66, nearWall) * mix(0.80, 1.06, swellShade);
+        vec3 ambUse = mix(ambIce, ambSnow, effDrift) * floorAO;
+        vec3 col = floorAlb * (key * ndlF * driftSun + ambUse + bounce * floorAO);
+
+        // Restrained icy grazing sheen ONLY on bare wind-scoured glacier ice channels
+        float fresF = pow(1.0 - max(dot(nFloor, V), 0.0), 4.0);
+        col += vec3(0.05, 0.12, 0.18) * fresF * 0.15 * (1.0 - effDrift) * gorgePresence;
+
+        vec3 outC = atmoApply(col, vW);
+        float distKm = length(vW - uCamPos) * 0.001;
+        oColor = vec4(outC * alpha, alpha);
+        oData = vec4(heatApply(0.34, vW - uCamPos) * alpha, distKm * alpha, 0.0, alpha);
       }
     `,
   });
@@ -329,36 +430,38 @@ function makeIceBridgeMat(ctx) {
         vec3 N = normalize(mix(Nflat, Nsmooth, isSnow * 0.64 + 0.24));
 
         vec3 V = normalize(uCamPos - vW);
-        vec3 key = (atmoKeyLight(vW) / PI) * vec3(0.95, 1.00, 1.08);
-        vec3 amb = atmoAmbient(N) * vec3(0.70, 0.94, 1.42);
+        vec3 rawKey = atmoKeyLight(vW) / PI;
+        vec3 key = rawKey * vec3(0.95, 1.00, 1.08);
+        vec3 ambBase = atmoAmbient(N);
+        vec3 ambSnow = ambBase * vec3(0.53, 0.54, 0.68);
+        vec3 ambIce  = ambBase * vec3(0.66, 0.78, 0.98);
 
         float n1 = fbm(vW.xz * 0.055 + vW.y * 0.045, 2);
         float n2 = vnoise(vW.xy * 0.16 + vW.z * 0.14);
 
-        // Muted glacial blue-teal ice harmonized with the canyon walls (matches f0208, f0210, f0234, f0235!)
-        vec3 iceDark  = vec3(0.056, 0.165, 0.215);
-        vec3 iceMid   = vec3(0.152, 0.322, 0.378);
-        vec3 iceEdge  = vec3(0.450, 0.635, 0.695);
-        vec3 snowTop  = vec3(0.86, 0.89, 0.93) * (0.94 + 0.08 * n1);
+        vec3 iceDark  = vec3(0.082, 0.148, 0.212);
+        vec3 iceMid   = vec3(0.175, 0.295, 0.380);
+        vec3 iceEdge  = vec3(0.450, 0.590, 0.675);
+        vec3 snowTop  = vec3(0.84, 0.88, 0.92) * (0.94 + 0.08 * n1);
 
         float underShade = smoothstep(-0.72, 0.46, N.y);
         vec3 iceAlb = mix(iceDark, iceMid, smoothstep(0.18, 0.78, n1 * 0.6 + n2 * 0.4) * (0.42 + 0.58 * underShade));
-        iceAlb = mix(iceAlb, iceEdge, smoothstep(0.56, 0.88, n2) * underShade * 0.48);
+        iceAlb = mix(iceAlb, iceEdge, smoothstep(0.56, 0.88, n2) * underShade * 0.42);
 
         float topSnowMask = max(isSnow, smoothstep(0.54, 0.80, Nsmooth.y + (n1 - 0.5) * 0.20) * (1.0 - isIcicle));
         vec3 alb = mix(iceAlb, snowTop, topSnowMask);
-        alb = mix(alb, mix(vec3(0.15, 0.31, 0.38), vec3(0.58, 0.74, 0.80), n2), isIcicle * 0.75);
+        alb = mix(alb, mix(vec3(0.14, 0.28, 0.37), vec3(0.52, 0.68, 0.76), n2), isIcicle * 0.75);
 
         float ndl = max(dot(N, uKeyDir), 0.0);
-        float sunAccess = mix(0.22, 0.92, smoothstep(-0.15, 0.55, N.y));
+        float sunAccess = mix(0.22, 0.88, smoothstep(-0.15, 0.55, N.y));
         float ao = mix(0.62, 1.0, underShade);
-        vec3 col = alb * (key * ndl * sunAccess + amb * ao * vec3(0.92, 1.02, 0.96));
+        vec3 ambUse = mix(ambIce, ambSnow, topSnowMask) * ao;
+        vec3 col = alb * (key * ndl * sunAccess + ambUse + rawKey * vec3(0.51, 0.51, 0.66) * 0.030);
 
         float fres = pow(1.0 - max(dot(N, V), 0.0), 3.6);
-        col += vec3(0.036, 0.155, 0.220) * (0.24 * underShade + 0.22 * isIcicle) * (1.0 - topSnowMask);
         vec3 H = normalize(V + uKeyDir);
-        col += key * pow(max(dot(N, H), 0.0), 36.0) * 0.24 * sunAccess * (1.0 - topSnowMask);
-        col += atmoSky(reflect(-V, N)) * fres * 0.14 * (1.0 - topSnowMask);
+        col += key * pow(max(dot(N, H), 0.0), 32.0) * 0.20 * sunAccess * (1.0 - topSnowMask);
+        col += atmoSky(reflect(-V, N)) * fres * 0.10 * (1.0 - topSnowMask);
 
         vec3 outC = atmoApply(col, vW);
         oColor = vec4(outC, 1.0);
@@ -368,300 +471,342 @@ function makeIceBridgeMat(ctx) {
   });
 }
 
-// Keep a visible ice-wall vertex cleanly IN FRONT OF WP3's steep canyon terrain ramp so white snow terrain
-// NEVER pokes through the lower blue-teal ice walls, while strictly staying >= minD outside halfW!
-function clearOfTerrain(sampleGround, sideSign, hw, dRaw, y, minD) {
-  let d = Math.max(minD, dRaw);
-  const g0 = sampleGround(sideSign * (hw + d));
-  if (g0 <= y - 1.6) return d;
-  let lo = minD, hi = d;
-  for (let k = 0; k < 5; k++) {
-    const mid = (lo + hi) * 0.5;
-    if (sampleGround(sideSign * (hw + mid)) <= y - 1.6) lo = mid;
-    else hi = mid;
-  }
-  return lo;
-}
-
-// Build one watertight canyon segment:
-// - 9 vertical ice tiers (~10..13 m tall quads at 8 m longitudinal step -> ZERO vertical stripes!)
-// - Broad sloping layered glacial ice sheets with diagonal breaks, terraced benches, real overhangs,
-//   and strong left-vs-right height & lean asymmetry
-// - Natural mountain gorge mouth: every vertex outside seg.s0..seg.s1 is strictly buried >= 8 m UNDER WP3 terrain,
-//   and upper mouth shoulders taper back smoothly into WP3's mountain flanks (ZERO blades, ZERO floating white sheets!)
-// - Strict collision alignment: 0.000 m inside halfW, flight-zone innermost face within [0.16, 0.36] m outside halfW
-// - Broken rock/snow rim meeting WP3 mountains, with outer tuck skirt plunging >32 m UNDER WP3 terrain
+// Build one watertight canyon segment (stepped icy blocks + steeply sloped dark craggy rock upper walls + feathered floor):
+// - Left and right walls are separate inward-facing FrontSide strips that follow heights.heightAt() at runtime
+// - 5 bold stepped glacier strata tiers (10 ice verts) with irregular broken protruding/overhanging icy blocks
+// - Steeply sloped fractured dark alpine rock rises from the top of the ice straight into the runtime mountain cliff
+//   with a jagged, organically undulating seam height (±28 m along s) -> ZERO straight horizontal rim line from above!
+// - Strict collision alignment: 0.000 m inside halfW; primary flight zone tightly seated near halfW;
+//   nothing protrudes above ceil outside solid terrain!
 function buildCanyonSegment(course, heights, seg) {
   const PAD = 24;
   const s0 = seg.s0 - PAD;
   const s1 = seg.s1 + PAD;
-  const step = 8;
+  const segLen = Math.max(1, seg.s1 - seg.s0);
+  const step = 7;
   const rows = Math.max(4, Math.ceil((s1 - s0) / step));
 
-  // 18 left + 5 floor + 18 right = 41 columns
-  const SIDE_COLS = 18;
-  const COUNT = SIDE_COLS * 2 + 5;
-  const P = [], M = [], R = [], I = [];
+  // 5 major irregular stepped ice strata (each has bottom-of-riser + top-of-riser = 10 ice vertices)
+  const N_STEPS = 5;
+  const N_ICE = N_STEPS * 2;
+  const STEP_BOUNDS = [
+    [0.02, 0.20],
+    [0.24, 0.40],
+    [0.44, 0.61],
+    [0.65, 0.80],
+    [0.84, 0.99],
+  ];
+  // Wall strip columns per side:
+  // tuck2, tuck1, rimJoin, rock3, rock2, rock1, N_ICE (10), foot = 17 cols
+  const SIDE_COLS = N_ICE + 7;
+
+  const PL = [], ML = [], RL = [], IL = [];
+  const PR = [], MR = [], RR = [], IR = [];
   const f = course.frame(), v = new THREE.Vector3();
 
-  // 9 ice tiers from base up to top of ice wall (~11 m vertical spacing on 105 m ice wall!)
-  const TIER_H = [0.07, 0.18, 0.30, 0.42, 0.54, 0.66, 0.77, 0.88, 0.97];
-  const N_ICE = TIER_H.length;
+  // Reusable 1D terrain cross-section profile (0..126 m outside hw at 3 m spacing)
+  const PROF_N = 43;
+  const PROF_STEP = 3.0;
+  const gProf = new Float32Array(PROF_N);
 
   for (let j = 0; j <= rows; j++) {
     const s = Math.min(s1, s0 + j * step);
     course.at(s, f);
     const H = Math.max(60, f.ceil - f.floor);
-
-    // Asymmetric gorge-mouth material & shoulder emergence (staggered ~45 m left vs right -> natural mountain cleft!)
-    const mouthL = sm(seg.s0 + 12, seg.s0 + 195, s) * (1 - sm(seg.s1 - 175, seg.s1 - 6, s));
-    const mouthR = sm(seg.s0 + 36, seg.s0 + 225, s) * (1 - sm(seg.s1 - 145, seg.s1 + 8, s));
-    const inSeg = 0.5 * (mouthL + mouthR);
-
-    // Lower collision wall emerges smoothly at seg.s0..seg.s0+22; upper mountain shoulder tapers organically
-    // out of WP3's mountain flanks over ~125 m (eliminating abrupt dark vertical knife-edges at f0172/f0182/s=16050!)
-    const emerge = sm(seg.s0 - 6, seg.s0 + 18, s) * (1 - sm(seg.s1 - 18, seg.s1 + 6, s));
-    const upperEmergeL = sm(seg.s0 - 4, seg.s0 + 115, s) * (1 - sm(seg.s1 - 115, seg.s1 + 4, s));
-    const upperEmergeR = sm(seg.s0 + 18, seg.s0 + 145, s) * (1 - sm(seg.s1 - 95, seg.s1 + 14, s));
-    const bury = 1.0 - emerge;
     const hw = f.halfW;
     const sampleGround = lat => (!heights ? f.floor : heights.heightAt(f.pos.x + f.right.x * lat, f.pos.z + f.right.z * lat));
 
-    // Strong, unmistakable left-vs-right asymmetry in ice dominance (0.42..0.86, out of phase!)
+    // Asymmetric gorge-mouth emergence & rock-to-ice blend over ~240 m (Item 7: zero spikes or flat mouth slabs!)
+    const emergeL = sm(seg.s0 + 20, seg.s0 + 265, s) * (1 - sm(seg.s1 - 210, seg.s1 - 12, s));
+    const emergeR = sm(seg.s0 + 48, seg.s0 + 295, s) * (1 - sm(seg.s1 - 190, seg.s1 - 4, s));
+    const mouthL  = sm(seg.s0 + 30, seg.s0 + 195, s) * (1 - sm(seg.s1 - 165, seg.s1 - 16, s));
+    const mouthR  = sm(seg.s0 + 58, seg.s0 + 225, s) * (1 - sm(seg.s1 - 145, seg.s1 - 6, s));
+
+    // Dominant asymmetric blue-teal glacier ice wall (50%..78% of canyon height, matching f0208-f0235!)
     const asymWave = Math.sin(s * 0.0046 + 0.5) * 0.64 + Math.cos(s * 0.0096 + 2.1) * 0.36;
-    const iceFracL = 0.64 + 0.22 * asymWave + (fbm1(s * 0.0074 + 3.1) - 0.5) * 0.14;
-    const iceFracR = 0.64 - 0.22 * asymWave + (fbm1(s * 0.0070 + 17.4) - 0.5) * 0.14;
+    const iceFracL = 0.64 + 0.14 * asymWave + (fbm1(s * 0.0074 + 3.1) - 0.5) * 0.14;
+    const iceFracR = 0.64 - 0.14 * asymWave + (fbm1(s * 0.0070 + 17.4) - 0.5) * 0.14;
 
-    // Opposite-phased macro lean left vs right:
-    // lean > 0 -> broad outward-sloping terraced glacier wall; lean < 0 -> steeper overhanging shadow wall!
-    const leanWave = Math.sin(s * 0.0050 + 1.2);
-    const leanL =  leanWave * 0.92 + (n1(s * 0.010 + 2.1) - 0.5) * 0.45;
-    const leanR = -leanWave * 0.88 + (n1(s * 0.0095 + 14.8) - 0.5) * 0.45;
-
-    // Broad undulating glacier shelf/overhang step depth (real 3D thickness!)
-    const shelfL = (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(s * 0.0105 + 0.8))) * 7.4;
-    const shelfR = (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(s * 0.0098 + 3.9))) * 7.4;
-
-    const buildSide = (sideSign, iceFracRaw, lean, shelf, mouthSide, upperSide, seed) => {
-      const iceFrac = Math.min(0.86, Math.max(0.42, iceFracRaw));
-      const targetIceH = H * iceFrac;
-      const dRaw = new Array(N_ICE);
-      const eLip = new Array(N_ICE);
-      const yTier = new Array(N_ICE);
-
-      // Near gorge mouth/exit, upper tiers flare gently back into WP3's sloped mountain wall (zero dark knife-edges!)
-      const mouthBack = (1.0 - upperSide) * 26.0;
-
-      for (let t = 0; t < N_ICE; t++) {
-        const th = TIER_H[t];
-        const yLoc = targetIceH * th;
-        const sheet = glacierSheet(s, yLoc, sideSign, seed);
-
-        // Macro lean & real overhang profile:
-        let macroD;
-        if (lean >= 0) {
-          macroD = (0.8 + 16.5 * Math.pow(th, 1.06)) * (0.45 + 0.55 * lean);
-        } else {
-          const ov = -lean;
-          const brow = Math.exp(-Math.pow((th - 0.44) / 0.24, 2.0));
-          macroD = (6.2 * (1.0 - brow) + 13.5 * Math.max(0, th - 0.48)) * (0.45 + 0.55 * ov);
+    const buildSide = (sideSign, iceFracRaw, emergeSide, mouthSide, seed) => {
+      // Sample runtime 1D terrain wall profile outward from hw
+      let maxTerr75 = f.floor;
+      for (let k = 0; k < PROF_N; k++) {
+        const gh = sampleGround(sideSign * (hw + k * PROF_STEP));
+        gProf[k] = gh;
+        if (k <= 25 && gh > maxTerr75) maxTerr75 = gh;
+      }
+      const hasMountain = heights && (maxTerr75 > f.floor + 28.0);
+      const gAtD = d => {
+        const u = Math.max(0, Math.min(PROF_N - 1.001, d / PROF_STEP));
+        const k = u | 0, fr = u - k;
+        return gProf[k] + (gProf[k + 1] - gProf[k]) * fr;
+      };
+      const dTerrAt = y => {
+        if (!hasMountain) return 26.0;
+        if (gProf[0] >= y) return 0.0;
+        for (let k = 1; k < PROF_N; k++) {
+          if (gProf[k] >= y) {
+            const g0 = gProf[k - 1], g1 = gProf[k];
+            const fr = g1 > g0 + 1e-4 ? (y - g0) / (g1 - g0) : 0;
+            return (k - 1 + fr) * PROF_STEP;
+          }
         }
+        return (PROF_N - 1) * PROF_STEP;
+      };
 
-        const bench1 = t >= 4 ? shelf * 0.56 : (t === 3 ? shelf * 0.08 : 0.0);
-        const bench2 = t >= 7 ? shelf * 0.56 : 0.0;
-        const slabD = sheet.depth * (5.6 + 2.6 * th);
+      const iceFrac = Math.min(0.78, Math.max(0.50, iceFracRaw));
+      const fullIceH = H * iceFrac;
+      const mouthRough = 0.84 + 0.30 * fbm1(s * 0.024 + seed * 3.7);
+      const heightScale = Math.min(1.0, (0.04 + 0.96 * sm(0.0, 0.95, emergeSide)) * (1.0 + (mouthRough - 1.0) * (1.0 - emergeSide * 0.6)));
+      const maxIceY = hasMountain ? Math.max(f.floor + 18.0, Math.min(f.ceil - 22.0, maxTerr75 - 22.0)) : f.floor + fullIceH;
+      const iceTopY = Math.min(maxIceY, f.floor + fullIceH * heightScale);
 
-        dRaw[t] = macroD + bench1 + bench2 + slabD + mouthBack * Math.pow(th, 1.25);
-        eLip[t] = sheet.edge + ((t === 3 || t === 6) ? 0.34 : 0.0) + (t === 3 && lean < -0.15 ? 0.38 : 0.0);
-        yTier[t] = f.floor + yLoc;
+      const dSculpt = new Array(N_ICE);
+      const jShade  = new Array(N_ICE);
+      const yTier   = new Array(N_ICE);
+      const dFinal  = new Array(N_ICE);
+
+      // Broken cantilevered icy blocks & irregular stepped ledges (NOT uniform monotonic stairs!)
+      const ledgeWave = 0.5 + 0.5 * Math.sin(s * 0.0068 + seed * 2.1);
+      for (let st = 0; st < N_STEPS; st++) {
+        const blk = brokenIceBlock(s, st, sideSign, seed);
+        const baseStep = st * (0.45 + 0.45 * (st >= 3 ? 1.2 : ledgeWave));
+        const dBlock = baseStep + blk.depth * 4.2 - blk.protrude * 1.1;
+        const riserTilt = blk.protrude > 0.5 ? -0.50 : 0.32;
+
+        const [thBot, thTop] = STEP_BOUNDS[st];
+        const iceSpan = Math.max(12.0, iceTopY - f.floor);
+        const yJog = blk.hJump * 4.2 * sm(0.15, 0.75, emergeSide);
+        const yBot = f.floor + Math.max(1.5, iceSpan * thBot + (st === 0 ? 0.0 : yJog * 0.85));
+        const yTop = f.floor + Math.min(iceSpan, Math.max(yBot - f.floor + 4.5, iceSpan * thTop + yJog));
+
+        const iBot = st * 2;
+        const iTop = st * 2 + 1;
+        dSculpt[iBot] = dBlock;
+        dSculpt[iTop] = dBlock + riserTilt;
+        yTier[iBot] = yBot;
+        yTier[iTop] = yTop;
+        jShade[iBot] = Math.min(1.0, blk.joint * 0.72 + (st > 0 ? 0.60 : 0.15));
+        jShade[iTop] = Math.min(1.0, blk.joint * 0.58);
       }
 
-      // Seat innermost flight-zone tier (tiers 0..4, y = 7..60 m) strictly within [0.16, 0.34] m outside halfW
-      let minFlight = dRaw[0];
-      for (let t = 1; t <= 4; t++) if (dRaw[t] < minFlight) minFlight = dRaw[t];
-      const seatTarget = 0.17 + 0.15 * (0.5 + 0.5 * Math.sin(s * 0.0085 + seed));
+      // Strict collision seating: innermost ice face in primary flight zone (steps 0..2, y ~ 2..75 m) sits at [0.20, 0.42] m
+      // outside halfW (0.000 m inside halfW!) and all ice tiers stay within [0.18, 7.6] m of halfW!
+      let minFlight = dSculpt[0];
+      for (let t = 1; t <= 5; t++) if (dSculpt[t] < minFlight) minFlight = dSculpt[t];
+      const seatTarget = 0.20 + 0.18 * (0.5 + 0.5 * Math.sin(s * 0.0085 + seed));
       const shift = minFlight - seatTarget;
-      for (let t = 0; t < N_ICE; t++) dRaw[t] = Math.max(0.15, dRaw[t] - shift);
-
-      // Keep visible ice cleanly IN FRONT OF WP3's canyon terrain ramp (zero white terrain poking through ice!)
-      if (emerge > 0.2) {
-        for (let t = 0; t < N_ICE; t++) {
-          dRaw[t] = clearOfTerrain(sampleGround, sideSign, hw, dRaw[t], yTier[t], 0.15);
-        }
-      }
-
-      // Upper dark alpine rock crags rising from top of ice up to WP3's mountain rim (zero free-standing outer cliffs!)
-      // Scale crag jitter smoothly by upperSide so rock never z-intersects WP3's snowy slope in jagged slivers at mouth!
-      const rockLeanOut = Math.max(0, lean) * 7.5 + mouthBack * 0.72;
-      const crag0 = (tri1(s * 0.013 + seed * 1.1) - 0.5) * 6.5 * upperSide;
-      const crag1 = (tri1(s * 0.011 + seed * 2.5) - 0.5) * 8.0 * upperSide;
-      const rockD0 = Math.max(dRaw[N_ICE - 1] + 2.4, 16.5 + rockLeanOut * 0.35 + crag0 + 4.2 * upperSide * n1(s * 0.012 + seed + 4.2));
-      const rockD1 = Math.max(rockD0 + 4.0,        23.0 + rockLeanOut * 0.62 + crag1 + 5.4 * upperSide * n1(s * 0.011 + seed + 9.7));
-      const rockD2 = Math.max(rockD1 + 4.4,        29.5 + rockLeanOut * 0.88 + 6.4 * upperSide * n1(s * 0.010 + seed + 16.1));
-      const rockD3 = Math.max(rockD2 + 4.5,        36.0 + rockLeanOut + 7.0 * upperSide * n1(s * 0.009 + seed + 22.8));
-      const rimLat = sideSign * (hw + rockD3 + 4.5);
-      const terrRim = sampleGround(rimLat);
-
-      // Broken rocky/snowy rim lip hugging WP3's mountain height (cleanly buried under snow flank at gorge mouth!)
-      const cragWave = (tri1(s * 0.010 + seed * 1.3) - 0.44) * 14.0 + (n1(s * 0.025 + seed * 2.9) - 0.5) * 8.0;
-      const rimTarget = Math.min(terrRim + 5.0 * upperSide, Math.max(terrRim - 3.5, terrRim + cragWave * upperSide));
-      const rimY = upperSide < 0.999
-        ? Math.min(rimTarget, terrRim - 10.0 * bury - 5.5 * (1.0 - upperSide))
-        : rimTarget;
-
-      // Ice top sits cleanly below rimY and gently merges into WP3's snow/rock flank right at the gorge mouth!
-      const iceTopRaw = Math.min(rimY - 14.0 * emerge, f.floor + targetIceH);
-      const gIceTop = sampleGround(sideSign * (hw + dRaw[N_ICE - 1]));
-      const iceTopY = upperSide < 0.999
-        ? Math.min(iceTopRaw, Math.max(f.floor + 42.0 * emerge, gIceTop - 2.0 * (1.0 - upperSide)) * (1.0 - upperSide) + iceTopRaw * upperSide - 8.0 * bury)
-        : iceTopRaw;
-
       for (let t = 0; t < N_ICE; t++) {
-        let yt = f.floor + (iceTopY - f.floor) * TIER_H[t];
-        if (bury > 0.001) {
-          const gLocal = sampleGround(sideSign * (hw + dRaw[t]));
-          yt = Math.min(yt, gLocal - 8.0 * bury);
-        } else if (upperSide < 0.45 && t >= 5) {
-          // Smoothly blend upper outer mouth tiers flush under WP3's white mountain flank (no dark slivers at s=16050!)
-          const gLocal = sampleGround(sideSign * (hw + dRaw[t]));
-          const sink = (0.45 - upperSide) * 6.5;
-          yt = Math.min(yt, gLocal - sink);
-        }
-        yTier[t] = yt;
+        dSculpt[t] = Math.max(0.18, Math.min(7.6, dSculpt[t] - shift));
       }
 
-      // Clamp outer rock crag tiers strictly below local WP3 snow slope while emerging -> ZERO jagged rock slivers at s=16050!
-      const rockDs = [rockD3, rockD2, rockD1, rockD0];
-      const rockFracs = [0.80, 0.56, 0.34, 0.14];
-      const rockYs = rockFracs.map((rf, idx) => {
-        let ry = iceTopY + (rimY - iceTopY) * rf;
-        if (upperSide < 0.999) {
-          const gLocal = sampleGround(sideSign * (hw + rockDs[idx]));
-          const outerSink = (idx <= 1 ? 5.0 : 2.5) * (1.0 - upperSide);
-          const maxMouthY = gLocal - outerSink - 9.0 * bury;
-          ry = Math.min(ry, maxMouthY * (1.0 - upperSide) + ry * upperSide);
+      // Two-stage oblique emergence from BEHIND the runtime terrain cliff (preserves Item 7 spotless canyon mouth!)
+      for (let t = 0; t < N_ICE; t++) {
+        const th = STEP_BOUNDS[t >> 1][t & 1];
+        const yt = yTier[t];
+        const dt = dTerrAt(yt);
+        const dVis = Math.max(0.18, Math.min(dSculpt[t], Math.max(0.18, dt - 1.8)));
+        const dBur = Math.min(112.0, Math.max(dSculpt[t] + 6.0, dt + 9.0));
+        const tierJag = (n1(t * 2.7 + seed * 1.9) - 0.5) * 0.08 + th * 0.26;
+        const emSkin = sm(Math.max(0, tierJag), Math.min(0.68, 0.34 + tierJag), emergeSide);
+        const emFull = sm(0.36 + tierJag * 0.45, Math.min(1.0, 0.94 + tierJag * 0.25), emergeSide);
+        const dSkin = Math.max(dVis, Math.max(0.18, dt - 1.2 - 1.6 * emSkin));
+        const dStage1 = dBur * (1 - emSkin) + dSkin * emSkin;
+        const df = dStage1 * (1 - emFull) + dVis * emFull;
+        dFinal[t] = Math.max(0.18, df);
+        if (emSkin < 0.15) {
+          const sinkW = 1.0 - emSkin / 0.15;
+          yTier[t] = Math.min(yt, gAtD(dFinal[t]) - 4.0 * sinkW);
         }
-        return ry;
-      });
+      }
 
-      const footD = Math.max(0.15, Math.min(dRaw[0] * 0.55, 1.6));
-      const floorLift = emerge * 0.32 - bury * 4.5;
-      const footFloorY = Math.max(f.floor, sampleGround(sideSign * (hw + footD))) + floorLift;
+      // STEEP DARK FRACTURED ALPINE ROCK SLOPE rising organically into the runtime mountain cliff!
+      // Vary joinTargetY broadly & irregularly (±26 m along s) so there is NEVER a straight horizontal seam line from above!
+      const topIceY = yTier[N_ICE - 1];
+      const topIceD = dFinal[N_ICE - 1];
+      const rockBlk = brokenIceBlock(s, 7, sideSign, seed + 4.3);
+      const rockEm = sm(0.24, 0.90, emergeSide);
 
-      // Outer tuck skirt: strictly >32 m UNDER WP3 terrain (zero free-standing outer cliffs, zero sky leaks!)
-      const tuckMidLat = sideSign * (hw + rockD3 + 19.0);
-      const tuckOutLat = sideSign * (hw + rockD3 + 40.0);
-      const tuckMidY = sampleGround(tuckMidLat) - 16.0;
-      const tuckOutY = sampleGround(tuckOutLat) - 34.0;
+      const seamUndul = (fbm1(s * 0.011 + seed * 4.3) - 0.46) * 42.0 + (n1(s * 0.029 + seed * 8.1) - 0.5) * 18.0;
+      const rawJoinY = Math.max(topIceY + 18.0, f.ceil + 4.0 + seamUndul);
+      const joinTargetY = hasMountain ? Math.min(maxTerr75 - 4.0, rawJoinY) : Math.min(f.ceil - 2.0, rawJoinY);
+      const dtJoin = dTerrAt(joinTargetY);
+      const dRimJoin = Math.min(116.0, Math.max(topIceD + 8.0, dtJoin + 2.5));
+      // Seam vertex sits strictly BEHIND solid terrain (gAtD(dRimJoin) - 0.8) so zero overhang/floating seam!
+      const yRimJoin = hasMountain
+        ? Math.min(joinTargetY + 4.0, gAtD(dRimJoin) - 0.8)
+        : Math.min(topIceY + 1.0, gAtD(dRimJoin) - (1 - emergeSide) * 5.0);
 
-      const ledgeY = bury > 0.001
-        ? Math.min(iceTopY + 1.0 * emerge, sampleGround(sideSign * (hw + dRaw[N_ICE - 1] + 1.8)) - 8.5 * bury)
-        : iceTopY + 1.0 * emerge;
+      // 3 steep jagged rock cliff columns rising continuously from (topIceD, topIceY) into (dRimJoin, yRimJoin):
+      // Every column inside d < dtJoin stays strictly <= ceil - 1.0 m (safe when flying over ceiling!) AND
+      // matches terrain.js's dark steep craggy rock cliff (NO pale smooth strip, NO flat canal top!)
+      const buildRockSlopePt = (uD, uY, cragAmp, emOff, seedOff) => {
+        const cragY = (fbm1(s * 0.022 + seed * 3.1 + seedOff) - 0.5) * cragAmp * rockEm;
+        const cragD = (rockBlk.depth - 0.5) * 5.2 * rockEm;
+        const yRaw = topIceY + (yRimJoin - topIceY) * uY + cragY;
+        const dRaw = topIceD + (dRimJoin - topIceD) * uD + cragD;
+        // Clamp below ceil - 1.0 m wherever we sit in front of terrain (or strictly below gAtD once inside terrain!)
+        const dtCeil = dTerrAt(f.ceil);
+        const yMaxAllowed = dRaw < dtCeil - 1.0 ? f.ceil - 1.0 : Math.min(yRimJoin, gAtD(dRaw) - 0.6);
+        const yClamped = Math.min(yMaxAllowed, Math.max(topIceY + 1.5, yRaw));
+        const dt = dTerrAt(yClamped);
+        const dVis = Math.max(topIceD + 0.8, Math.min(dRaw, Math.max(topIceD + 1.0, dt - 0.6)));
+        const dBur = Math.min(116.0, Math.max(dVis + 6.0, dt + 8.0));
+        const em = sm(emOff, Math.min(1.0, emOff + 0.52), emergeSide);
+        const dOut = dBur * (1 - em) + dVis * em;
+        const yOut = em < 0.18
+          ? Math.min(yClamped, gAtD(dOut) - 4.0 * (1 - em / 0.18))
+          : yClamped;
+        return { d: dOut, y: yOut };
+      };
+
+      const rock1 = buildRockSlopePt(0.22, 0.34, 10.0, 0.22, 1.1);
+      const rock2 = buildRockSlopePt(0.50, 0.64, 14.0, 0.28, 4.7);
+      const rock3 = buildRockSlopePt(0.78, 0.86, 12.0, 0.34, 8.3);
+
+      // Strictly buried behind terrain cliff (NEVER above gAtD -> zero spikes!)
+      const dTuck1 = Math.min(120.0, dRimJoin + 9.0);
+      const yTuck1 = Math.min(yRimJoin + 3.0, gAtD(dTuck1) - 6.0);
+      const dTuck2 = Math.min(124.0, dTuck1 + 14.0);
+      const yTuck2 = Math.min(yTuck1, gAtD(dTuck2) - 16.0);
+
+      // Foot extends safely below floor/ground so wall meets the feathered floor watertight
+      const dFoot = dFinal[0];
+      const yFoot = Math.min(f.floor, gAtD(dFoot)) - 4.5;
 
       const pts = [
-        { lat: tuckOutLat, y: tuckOutY, hN: 1.0, zone: 4.0,  latN: sideSign, rec: 12.0, edge: 0.0, mb: mouthSide },
-        { lat: tuckMidLat, y: tuckMidY, hN: 1.0, zone: 4.0,  latN: sideSign, rec: 7.0,  edge: 0.0, mb: mouthSide },
-        { lat: rimLat,     y: rimY,     hN: 1.0, zone: 3.55, latN: sideSign, rec: 3.2,  edge: 0.25, mb: mouthSide },
-        { lat: sideSign * (hw + rockD3), y: rockYs[0], hN: 0.93, zone: 3.10, latN: sideSign, rec: rockD3 * 0.25, edge: 0.14, mb: mouthSide },
-        { lat: sideSign * (hw + rockD2), y: rockYs[1], hN: 0.86, zone: 3.00, latN: sideSign, rec: rockD2 * 0.25, edge: 0.12, mb: mouthSide },
-        { lat: sideSign * (hw + rockD1), y: rockYs[2], hN: 0.80, zone: 2.88, latN: sideSign, rec: rockD1 * 0.24, edge: 0.12, mb: mouthSide },
-        { lat: sideSign * (hw + rockD0), y: rockYs[3], hN: 0.74, zone: 2.62, latN: sideSign, rec: rockD0 * 0.22, edge: 0.16, mb: mouthSide },
-        { lat: sideSign * (hw + dRaw[N_ICE - 1] + 1.8), y: ledgeY, hN: iceFrac + 0.02, zone: 2.0, latN: sideSign, rec: dRaw[N_ICE - 1] * 0.60, edge: 0.55, mb: mouthSide },
+        { lat: sideSign * (hw + dTuck2),   y: yTuck2,   hN: 1.00, zone: 3.6, latN: sideSign, rec: 4.0, jnt: 0.0, mb: mouthSide },
+        { lat: sideSign * (hw + dTuck1),   y: yTuck1,   hN: 0.99, zone: 3.4, latN: sideSign, rec: 3.0, jnt: 0.0, mb: mouthSide },
+        { lat: sideSign * (hw + dRimJoin), y: yRimJoin, hN: 0.98, zone: 3.2, latN: sideSign, rec: 1.8, jnt: 0.0, mb: mouthSide },
+        { lat: sideSign * (hw + rock3.d),  y: rock3.y,  hN: 0.94, zone: 2.9, latN: sideSign, rec: 2.0, jnt: rockBlk.joint * 0.4, mb: mouthSide },
+        { lat: sideSign * (hw + rock2.d),  y: rock2.y,  hN: 0.88, zone: 2.3, latN: sideSign, rec: rockBlk.depth * 3.2, jnt: rockBlk.joint * 0.65, mb: mouthSide },
+        { lat: sideSign * (hw + rock1.d),  y: rock1.y,  hN: Math.min(0.84, iceFrac + 0.12), zone: 2.0, latN: sideSign, rec: rockBlk.depth * 3.6, jnt: 0.50, mb: mouthSide },
       ];
       for (let t = N_ICE - 1; t >= 0; t--) {
+        const th = STEP_BOUNDS[t >> 1][t & 1];
         pts.push({
-          lat: sideSign * (hw + dRaw[t]),
+          lat: sideSign * (hw + dFinal[t]),
           y: yTier[t],
-          hN: iceFrac * TIER_H[t],
+          hN: iceFrac * th,
           zone: 1.0,
           latN: sideSign,
-          rec: dRaw[t],
-          edge: eLip[t],
+          rec: Math.max(0, dSculpt[t] - seatTarget) * sm(0.15, 0.75, emergeSide),
+          jnt: jShade[t] * sm(0.15, 0.65, emergeSide),
           mb: mouthSide,
         });
       }
       pts.push({
-        lat: sideSign * (hw + footD),
-        y: bury > 0.001 ? Math.min(footFloorY, sampleGround(sideSign * (hw + footD)) - 4.5 * bury) : footFloorY + 2.4 * emerge,
-        hN: 0.03,
-        zone: 0.42 * emerge,
+        lat: sideSign * (hw + dFoot),
+        y: yFoot,
+        hN: 0.0,
+        zone: 1.0,
         latN: sideSign,
-        rec: footD * 0.35,
-        edge: 0.10,
+        rec: 0.6,
+        jnt: 0.3,
         mb: mouthSide,
       });
       return pts;
     };
 
-    const leftPts  = buildSide(-1, iceFracL, leanL, shelfL, mouthL, upperEmergeL, 1.3);
-    const rightPts = buildSide( 1, iceFracR, leanR, shelfR, mouthR, upperEmergeR, 6.7);
+    const leftPts  = buildSide(-1, iceFracL, emergeL, mouthL, 1.3);
+    const rightPts = buildSide( 1, iceFracR, emergeR, mouthR, 6.7);
 
-    // Canyon floor sits +0.32 m above terrain inside gorge and smoothly dips -4.5 m under snow at entry/exit ends
-    const floorLift = emerge * 0.32 - bury * 4.5;
-    const floorYAt = lat => Math.max(f.floor, sampleGround(lat)) + floorLift;
-
-    const pushPt = (lat, y, hN, zone, latN, rec, edge, mb) => {
-      across(f, lat, y, v);
-      P.push(v.x, v.y, v.z);
-      M.push(s, hN, zone, latN);
-      R.push(rec, edge, mb);
-    };
-
-    // Left side: outer tuck (0) -> foot cove (17)
+    // Left strip: tuck2 (0) -> foot (SIDE_COLS-1) => FrontSide faces +right (inward!)
     for (let k = 0; k < SIDE_COLS; k++) {
       const q = leftPts[k];
-      pushPt(q.lat, q.y, q.hN, q.zone, q.latN, q.rec, q.edge, q.mb);
+      across(f, q.lat, q.y, v);
+      PL.push(v.x, v.y, v.z);
+      ML.push(s, q.hN, q.zone, q.latN);
+      RL.push(q.rec, q.jnt, q.mb);
     }
-
-    // Cohesive frosted glacier floor (center strictly near f.floor, gently banked up at outer edges)
-    const floorFracs = [-0.94, -0.52, 0.0, 0.52, 0.94];
-    for (let k = 0; k < 5; k++) {
-      const fn = floorFracs[k];
-      const lat = fn * hw;
-      const coveLift = Math.pow(Math.abs(fn), 3.6) * 1.35 * emerge;
-      const undul = 0.08 * (n1(s * 0.022 + k * 5.7) - 0.5) * emerge;
-      pushPt(lat, floorYAt(lat) + coveLift + undul, 0.0, 0.0, fn, 0.0, 0.0, inSeg);
-    }
-
-    // Right side: foot cove (17) -> outer tuck (0)
+    // Right strip: foot (SIDE_COLS-1) -> tuck2 (0) => FrontSide faces -right (inward!)
     for (let k = SIDE_COLS - 1; k >= 0; k--) {
       const q = rightPts[k];
-      pushPt(q.lat, q.y, q.hN, q.zone, q.latN, q.rec, q.edge, q.mb);
+      across(f, q.lat, q.y, v);
+      PR.push(v.x, v.y, v.z);
+      MR.push(s, q.hN, q.zone, q.latN);
+      RR.push(q.rec, q.jnt, q.mb);
     }
   }
 
   for (let j = 0; j < rows; j++) {
-    for (let i = 0; i < COUNT - 1; i++) {
-      // Winding ordered so front faces point INWARD toward the canyon floor & sky (enables FrontSide backface culling!)
-      const a = j * COUNT + i, b = a + 1, c = a + COUNT, d = c + 1;
-      I.push(a, b, c, b, d, c);
+    for (let i = 0; i < SIDE_COLS - 1; i++) {
+      const a = j * SIDE_COLS + i, b = a + 1, c = a + SIDE_COLS, d = c + 1;
+      IL.push(a, b, c, b, d, c);
+      IR.push(a, b, c, b, d, c);
     }
   }
 
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-  g.setAttribute('aMeta', new THREE.Float32BufferAttribute(M, 4));
-  g.setAttribute('aRecess', new THREE.Float32BufferAttribute(R, 3));
-  g.setIndex(I);
-  g.computeVertexNormals();
-  return g;
+  const makeStripGeo = (P, M, R, I) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    g.setAttribute('aMeta', new THREE.Float32BufferAttribute(M, 4));
+    g.setAttribute('aRecess', new THREE.Float32BufferAttribute(R, 3));
+    g.setIndex(I);
+    g.computeVertexNormals();
+    return g;
+  };
+  const wallGeo = mergeGeos([makeStripGeo(PL, ML, RL, IL), makeStripGeo(PR, MR, RR, IR)]);
+
+  // Separate feathered canyon floor ribbon (follows heights.heightAt() at runtime, blends smoothly over ~76 m!)
+  const fS0 = seg.s0 - 12;
+  const fS1 = seg.s1 + 12;
+  const fStep = 10;
+  const fRows = Math.max(4, Math.ceil((fS1 - fS0) / fStep));
+  const F_FRACS = [-1.14, -0.92, -0.60, -0.28, 0.0, 0.28, 0.60, 0.92, 1.14];
+  const F_COLS = F_FRACS.length;
+  const FP = [], FM = [], FI = [];
+
+  for (let j = 0; j <= fRows; j++) {
+    const s = Math.min(fS1, fS0 + j * fStep);
+    const sLocal = s - seg.s0;
+    course.at(s, f);
+    const hw = f.halfW;
+    const coveAmp = sm(20, 110, sLocal) * (1 - sm(segLen - 110, segLen - 20, sLocal));
+    for (let k = 0; k < F_COLS; k++) {
+      const fn = F_FRACS[k];
+      const lat = fn * hw;
+      const wx = f.pos.x + f.right.x * lat;
+      const wz = f.pos.z + f.right.z * lat;
+      const gh = heights ? heights.heightAt(wx, wz) : f.floor;
+      const baseY = Math.abs(fn) <= 1.0 ? Math.max(f.floor, gh) : Math.max(f.floor, Math.min(gh, f.floor + 2.5));
+      const coveLift = Math.pow(Math.min(1.0, Math.abs(fn)), 3.6) * 0.55 * coveAmp;
+      const driftSwell = 0.22 * n1(s * 0.0078 + fn * 0.72) * coveAmp * (1.0 - Math.min(1.0, Math.abs(fn)) * 0.4);
+      v.set(wx, baseY + 0.14 + coveLift + driftSwell, wz);
+      FP.push(v.x, v.y, v.z);
+      FM.push(s, sLocal, segLen, Math.max(-1, Math.min(1, fn)));
+    }
+  }
+  for (let j = 0; j < fRows; j++) {
+    for (let i = 0; i < F_COLS - 1; i++) {
+      const a = j * F_COLS + i, b = a + 1, c = a + F_COLS, d = c + 1;
+      FI.push(a, b, c, b, d, c);
+    }
+  }
+  const floorGeo = new THREE.BufferGeometry();
+  floorGeo.setAttribute('position', new THREE.Float32BufferAttribute(FP, 3));
+  floorGeo.setAttribute('aMeta', new THREE.Float32BufferAttribute(FM, 4));
+  floorGeo.setIndex(FI);
+  floorGeo.computeVertexNormals();
+
+  return { wallGeo, floorGeo };
 }
 
 // Build a chunky BROKEN ANGULAR GLACIAL ICE SLAB bridge with a thick, uneven pillowy snow crust perched on top,
-// joined deeply into both recessed canyon walls (+26 m past halfW), matching the solid collision box!
+// joined deeply into both canyon walls AND terrain cliffs (+44 m past halfW) so ends never float from below or above!
 function buildIceArch(course, arch, seedIdx) {
   const geos = [];
   const f = course.frame();
   course.at(arch.s, f);
 
-  const halfSpan = Math.max(arch.half + 24, f.halfW + 26);
+  const halfSpan = Math.max(arch.half + 36, f.halfW + 44);
   const archDepth = arch.depth ?? arch.thickness;
   const skew = (seedIdx % 2 === 0 ? 1 : -1) * 0.14;
   const tilt = (seedIdx % 2 === 0 ? 1 : -1) * 4.2;
   const p = new THREE.Vector3();
 
   // A) Broken blocky angular ice slab body
-  const SEGS = 18;
+  const SEGS = 20;
   const profAng = [
     [-0.98,  0.46],
     [-1.12, -0.18],
@@ -678,7 +823,7 @@ function buildIceArch(course, arch, seedIdx) {
   for (let i = 0; i <= SEGS; i++) {
     const u = i / SEGS, xN = u * 2 - 1, lat = xN * halfSpan, edge = Math.abs(xN);
     const archCurve = (1 - edge * edge) * 3.0;
-    const buttress = Math.pow(Math.max(0, edge - 0.50) / 0.50, 1.65) * 18.0;
+    const buttress = Math.pow(Math.max(0, edge - 0.44) / 0.56, 1.55) * 20.0;
     const blockId = Math.floor(u * 7.0 + seedIdx * 2.3);
     const stepH = (h1(blockId * 7.1 + seedIdx) - 0.5) * 3.8;
     const stepZ = (h1(blockId * 13.7 + seedIdx * 3) - 0.5) * 4.4;
@@ -729,7 +874,7 @@ function buildIceArch(course, arch, seedIdx) {
   for (let i = 0; i <= SEGS; i++) {
     const u = i / SEGS, xN = u * 2 - 1, lat = xN * halfSpan, edge = Math.abs(xN);
     const archCurve = (1 - edge * edge) * 3.0;
-    const buttress = Math.pow(Math.max(0, edge - 0.50) / 0.50, 1.65) * 18.0;
+    const buttress = Math.pow(Math.max(0, edge - 0.44) / 0.56, 1.55) * 20.0;
     const blockId = Math.floor(u * 7.0 + seedIdx * 2.3);
     const stepH = (h1(blockId * 7.1 + seedIdx) - 0.5) * 3.8;
     const stepZ = (h1(blockId * 13.7 + seedIdx * 3) - 0.5) * 4.4;
@@ -797,11 +942,14 @@ function buildIceArch(course, arch, seedIdx) {
 export function createCanyon(ctx, course, heights) {
   const group = new THREE.Group();
   const wallGeos = [];
+  const floorGeos = [];
   const iceGeos = [];
 
   for (const seg of course.segments) {
     if (seg.kind !== 3) continue;
-    wallGeos.push(buildCanyonSegment(course, heights, seg));
+    const built = buildCanyonSegment(course, heights, seg);
+    wallGeos.push(built.wallGeo);
+    floorGeos.push(built.floorGeo);
   }
 
   for (let i = 0; i < course.arches.length; i++) {
@@ -812,6 +960,12 @@ export function createCanyon(ctx, course, heights) {
     const wallMesh = new THREE.Mesh(mergeGeos(wallGeos), makeCanyonMat(ctx));
     wallMesh.frustumCulled = false;
     group.add(wallMesh);
+  }
+  if (floorGeos.length) {
+    const floorMesh = new THREE.Mesh(mergeGeos(floorGeos), makeCanyonFloorMat(ctx));
+    floorMesh.frustumCulled = false;
+    floorMesh.renderOrder = 10;
+    group.add(floorMesh);
   }
   if (iceGeos.length) {
     const iceMesh = new THREE.Mesh(mergeGeos(iceGeos), makeIceBridgeMat(ctx));

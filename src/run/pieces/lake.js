@@ -42,14 +42,14 @@ function makeLakeMat(ctx) {
       in vec3 vW;
       in vec3 vMeta;
       ` + OUT + COMMON + ATMO_GLSL + `
-      // Fast single-pass 3x3 Voronoi bisector distance (9 taps instead of 18 -> 2x faster, IDENTICAL sharp Y/X junctions!).
-      // Multi-scale smooth domain warp bends every individual bisector edge into graceful long sweeping ice curves!
+      // Fast single-pass 3x3 Voronoi bisector distance (9 taps -> fast, sharp Y/X junctions!).
+      // Medium (~0.74 cell) + short (~1/3 cell) smooth domain warp bends every individual edge within < half a cell!
       vec3 curvedVoronoiCrack(vec2 wp, float cellM, vec2 seed, float warpAmp, float jitter) {
         vec2 p = wp / cellM + seed;
-        // 2 smooth octaves bend every edge gracefully along its length (ZERO straight CAD lines, ZERO scanlines!)
-        vec2 w1 = vec2(vnoise(p * 0.40 + vec2(4.7, 9.1)), vnoise(p * 0.40 + vec2(15.3, 2.8))) - 0.5;
-        vec2 w2 = vec2(vnoise(p * 0.78 + vec2(11.2, 6.4)), vnoise(p * 0.78 + vec2(2.9, 17.6))) - 0.5;
-        vec2 pw = p + w1 * (warpAmp * 0.62) + w2 * (warpAmp * 0.72);
+        // Wavelengths ~0.74 cell and ~0.34 cell -> natural ice-plate bends with no straight edge > ~half a cell!
+        vec2 w1 = vec2(vnoise(p * 1.35 + vec2(4.7, 9.1)), vnoise(p * 1.35 + vec2(15.3, 2.8))) - 0.5;
+        vec2 w2 = vec2(vnoise(p * 2.95 + vec2(11.2, 6.4)), vnoise(p * 2.95 + vec2(2.9, 17.6))) - 0.5;
+        vec2 pw = p + w1 * (warpAmp * 0.36) + w2 * (warpAmp * 0.17);
 
         vec2 n = floor(pw);
         vec2 f = fract(pw);
@@ -83,23 +83,25 @@ function makeLakeMat(ctx) {
         return vec3(edgeD * cellM, cellHash, edgeHash);
       }
 
-      // Render one curved fracture web layer with strong organic width variation, frost halo & anisotropic AA
-      vec2 crackBand(float dM, float edgeHash, vec2 wp, float freqMod, float wLo, float wHi, float keepMin) {
-        float alongVar = vnoise(wp * freqMod + vec2(edgeHash * 19.3, edgeHash * 7.1));
-        float alongVar2 = vnoise(wp * (freqMod * 2.4) + vec2(edgeHash * 5.7, 13.2));
-        float strength = edgeHash * 0.62 + alongVar * 0.28 + alongVar2 * 0.10;
-        float alive = smoothstep(keepMin, keepMin + 0.14, strength);
+      // Render one curved fracture web layer with strong organic width variation, frost halo & collapse-free AA
+      vec2 crackBand(float dM, float edgeHash, vec2 wp, float pxFoot, float freqMod, float wLo, float wHi, float keepMin) {
+        float alongVar  = vnoise(wp * freqMod + vec2(edgeHash * 19.3, edgeHash * 7.1));
+        float alongVar2 = vnoise(wp * (freqMod * 2.7) + vec2(edgeHash * 5.7, 13.2));
+        float strength = edgeHash * 0.52 + alongVar * 0.34 + alongVar2 * 0.14;
+        float alive = smoothstep(keepMin, keepMin + 0.20, strength);
         if (alive < 0.005) return vec2(0.0);
 
-        // Bold width contrast: dramatic thick snowy-white pressure fractures alongside crisp thin hairline veins
-        float widthCurve = pow(smoothstep(keepMin, 0.92, strength), 1.35) * (0.38 + 0.62 * alongVar);
+        // Strong width variation: thick powdery-white pressure seams pinching down to crisp fine hairlines
+        float swell = smoothstep(0.16, 0.88, alongVar * 0.68 + alongVar2 * 0.32);
+        float widthCurve = pow(smoothstep(keepMin, 0.90, strength), 1.45) * (0.24 + 0.76 * swell);
         float wWorld = mix(wLo, wHi, widthCurve);
-        float fw = max(length(vec2(dFdx(dM), dFdy(dM))), 0.042);
+        // Floor fw with world-space pixel footprint so V-folded dM derivatives never collapse to 0 on horizontal cracks!
+        float fw = max(length(vec2(dFdx(dM), dFdy(dM))), pxFoot);
 
-        float drawW = max(wWorld, fw * 1.08);
-        float cov = clamp(wWorld / max(fw * 0.76, 1e-4), 0.16, 1.0);
-        float core = (1.0 - smoothstep(drawW * 0.20, drawW, dM)) * cov * alive;
-        float halo = (1.0 - smoothstep(drawW * 0.52, drawW * 3.8 + fw * 1.5, dM)) * cov * alive;
+        float drawW = max(wWorld, fw * 1.15);
+        float cov = clamp(wWorld / max(fw * 0.85, 1e-4), 0.22, 1.0);
+        float core = (1.0 - smoothstep(drawW * 0.16, drawW * 1.10, dM)) * cov * alive;
+        float halo = (1.0 - smoothstep(drawW * 0.42, drawW * 3.4 + fw * 1.4, dM)) * cov * alive;
         return vec2(core, halo);
       }
 
@@ -127,89 +129,107 @@ function makeLakeMat(ctx) {
         float shoreNoise = fbm(vec2(sw.x * 0.004, sw.y * 0.012) + vec2(4.2, 9.7), 2);
         float shoreSnow = smoothstep(0.46, 0.08, innerIce + (shoreNoise - 0.5) * 0.30);
 
+        // Large soft wind-swept snow patches covering roughly a third (~30-38%) of the lake ice across the whole lake!
+        vec2 pWarp = vec2(
+          vnoise(wp * 0.0062 + vec2(3.1, 7.4)),
+          vnoise(wp * 0.0062 + vec2(12.7, 2.9))
+        ) - 0.5;
+        vec2 sp = sw + pWarp * 54.0;
+        float bigPatch = fbm(vec2(sp.x * 0.0056, sp.y * 0.0098) + vec2(7.3, 3.6), 2);
+        float medPatch = vnoise(vec2(sp.x * 0.0118, sp.y * 0.0190) + vec2(15.2, 9.8));
+        float wispEdge = vnoise(vec2(sp.x * 0.028,  sp.y * 0.048) + bigPatch * 1.8);
+        float driftField = bigPatch * 0.62 + medPatch * 0.27 + wispEdge * 0.11;
+
+        // Soft powdery snow blankets (~1/3 coverage) + translucent windswept snow-dust halo around patches
+        float snowPatch = smoothstep(0.395, 0.575, driftField);
+        float snowDust  = smoothstep(0.30,  0.52,  driftField) * 0.42;
+        float totalSnow = clamp(max(shoreSnow, snowPatch), 0.0, 1.0);
+
         float nX = vnoise(wp * 0.065) - 0.5;
         float nZ = vnoise(wp * 0.065 + 19.3) - 0.5;
-        vec3 N = normalize(vec3(nX * mix(0.018, 0.09, shoreSnow), 1.0, nZ * mix(0.018, 0.09, shoreSnow)));
+        vec3 N = normalize(vec3(nX * mix(0.016, 0.10, totalSnow), 1.0, nZ * mix(0.016, 0.10, totalSnow)));
 
-        // Match WP3 alpine terrain lighting so shoreline snow transitions invisibly
+        // Match WP3 alpine terrain lighting so shoreline & surface snow patches match surrounding valley snow seamlessly
         vec3 key = (atmoKeyLight(vW) / PI) * vec3(0.95, 1.00, 1.08);
         vec3 amb = atmoAmbient(N) * vec3(0.72, 0.95, 1.38);
         float ndl = max(dot(N, uKeyDir), 0.0);
         vec3 H = normalize(V + uKeyDir);
         float ndh = max(dot(N, H), 0.0);
 
-        vec3 snowAlb = vec3(0.86, 0.89, 0.93) * (0.95 + 0.07 * shoreNoise);
-        vec3 snowCol = snowAlb * (key * ndl + amb * 0.98);
+        // Subtle wind-drift shading inside large snow patches so they read soft & sculpted, not flat stickers
+        float snowDriftTone = 0.92 + 0.10 * smoothstep(0.42, 0.74, driftField) + 0.04 * (wispEdge - 0.5);
+        vec3 snowAlb = vec3(0.84, 0.88, 0.93) * snowDriftTone;
+        vec3 snowCol = snowAlb * (key * ndl * 0.92 + amb * 0.98);
+
+        // World-space pixel footprint (computed unconditionally outside branch for valid screen-space derivatives!)
+        float pxFoot = max(0.05, max(length(dFdx(wp)), length(dFdy(wp))) * 0.52);
 
         vec3 col = snowCol;
-        if (shoreSnow < 0.99) {
-          // 1) Primary sweeping curved ice-sheet fractures (~148 m plates, bold variable-width white cracks!)
-          vec3 v1 = curvedVoronoiCrack(wp, 148.0, vec2(2.1, 7.4), 0.92, 0.92);
-          vec2 c1 = crackBand(v1.x, v1.z, wp, 0.013, 0.62, 3.45, 0.08);
+        // Skip Voronoi crack work completely inside solid snow-patch interiors (faster AND cleaner!)
+        if (totalSnow < 0.985) {
+          // 1) Primary curved ice-sheet fractures (~134 m plates, bent every ~1/3 cell, dramatic variable width!)
+          vec3 v1 = curvedVoronoiCrack(wp, 134.0, vec2(2.1, 7.4), 0.82, 0.92);
+          vec2 c1 = crackBand(v1.x, v1.z, wp, pxFoot, 0.015, 0.42, 3.15, 0.10);
 
-          // 2) Cross-cutting curved fracture web rotated 47 deg (~90 m scale -> dense organic branching crossings!)
-          vec2 wpR1 = mat2(0.68, -0.73, 0.73, 0.68) * wp;
-          vec3 v2 = curvedVoronoiCrack(wpR1, 90.0, vec2(14.7, 5.9), 0.86, 0.90);
-          vec2 c2 = crackBand(v2.x, v2.z, wpR1, 0.020, 0.32, 1.85, 0.24);
-
-          // 3) Near-field fine curved branching stress splits (< 360 m -> sharp delicate spider-cracks from 30 m chase cam!)
-          vec2 c3 = vec2(0.0);
-          if (dist < 360.0) {
-            vec2 wpR2 = mat2(-0.52, -0.85, 0.85, -0.52) * wp;
-            vec3 v3 = curvedVoronoiCrack(wpR2, 52.0, vec2(29.3, 12.1), 0.78, 0.88);
-            c3 = crackBand(v3.x, v3.z, wpR2, 0.034, 0.16, 0.78, 0.38) * (1.0 - smoothstep(210.0, 360.0, dist));
+          // 2) Cross-cutting curved fracture web rotated 47 deg (~82 m scale, distance-faded to eliminate far aliasing!)
+          vec2 c2 = vec2(0.0);
+          float v2Cell = 0.5;
+          if (dist < 620.0) {
+            vec2 wpR1 = mat2(0.68, -0.73, 0.73, 0.68) * wp;
+            vec3 v2 = curvedVoronoiCrack(wpR1, 82.0, vec2(14.7, 5.9), 0.78, 0.90);
+            v2Cell = v2.y;
+            c2 = crackBand(v2.x, v2.z, wpR1, pxFoot, 0.023, 0.36, 1.45, 0.30) * (1.0 - smoothstep(300.0, 620.0, dist));
           }
 
-          // 4) Subsurface refracted parallax echo (~2.3 m thick clear ice, evaluated ONLY right near primary cracks!)
+          // 3) Subsurface refracted parallax echo (~2.2 m clear ice depth, evaluated ONLY right along primary cracks!)
           float crackDeep = 0.0;
-          if (dist < 320.0 && v1.x < 10.5) {
-            vec2 wpDeep = wp - V.xz / max(abs(V.y), 0.28) * 2.3;
-            vec3 vd = curvedVoronoiCrack(wpDeep, 148.0, vec2(2.1, 7.4), 0.92, 0.92);
-            vec2 cd = crackBand(vd.x, vd.z, wpDeep, 0.013, 0.78, 3.65, 0.08);
-            crackDeep = cd.x * 0.44 * (1.0 - smoothstep(180.0, 320.0, dist));
+          if (dist < 280.0 && v1.x < 8.0 && totalSnow < 0.72) {
+            vec2 wpDeep = wp - V.xz / max(abs(V.y), 0.28) * 2.2;
+            vec3 vd = curvedVoronoiCrack(wpDeep, 134.0, vec2(2.1, 7.4), 0.82, 0.92);
+            vec2 cd = crackBand(vd.x, vd.z, wpDeep, pxFoot, 0.015, 0.52, 3.25, 0.10);
+            crackDeep = cd.x * 0.40 * (1.0 - smoothstep(160.0, 280.0, dist));
           }
 
-          float crackCore = clamp(c1.x + c2.x * 0.92 + c3.x * 0.74, 0.0, 1.0);
-          float crackHalo = clamp(c1.y * 0.62 + c2.y * 0.44 + c3.y * 0.26, 0.0, 1.0);
+          // Snow blankets smoothly bury cracks beneath them
+          float crackVis = 1.0 - smoothstep(0.15, 0.78, totalSnow);
+          float crackCore = clamp(c1.x + c2.x * 0.78, 0.0, 1.0) * crackVis;
+          float crackHalo = clamp(c1.y * 0.56 + c2.y * 0.34, 0.0, 1.0) * crackVis;
 
-          // Tactile milky frosted snow-mist wisps & subtle per-plate ice clarity variation (matches f0066/f0080!)
-          float plateTone = (v1.y - 0.5) * 0.11 + (v2.y - 0.5) * 0.06;
-          float cloudA = fbm(vec2(sw.x * 0.0042, sw.y * 0.0088) + vec2(8.3, 1.9), 2);
-          float cloudB = vnoise(vec2(sw.x * 0.014, sw.y * 0.026) + cloudA * 2.2);
-          float frostPatch = smoothstep(0.42, 0.82, cloudA * 0.65 + cloudB * 0.35);
+          // Rich darker alpine slate-cobalt blue ice (calibrated to video f0066/f0073 bare ice ~53..75, 94..120, 135..158!)
+          float plateTone = (v1.y - 0.5) * 0.14 + (v2Cell - 0.5) * 0.07;
+          vec3 deepBlue = vec3(0.018, 0.056, 0.132) * (1.0 + plateTone);
+          vec3 midBlue  = vec3(0.032, 0.095, 0.194) * (1.0 + plateTone);
+          vec3 iceBase  = mix(midBlue, deepBlue, innerIce * 0.72);
 
-          // Luminous alpine cerulean-turquoise frozen lake (calibrated to f0066/f0080!)
-          vec3 deepBlue = vec3(0.038, 0.188, 0.332) * (1.0 + plateTone);
-          vec3 midBlue  = vec3(0.082, 0.280, 0.435) * (1.0 + plateTone);
-          vec3 iceBase  = mix(midBlue, deepBlue, innerIce * 0.68);
-          iceBase = mix(iceBase, vec3(0.32, 0.54, 0.68), frostPatch * 0.28);
+          // Powdery windswept snow dust halo surrounding the large snow patches
+          iceBase = mix(iceBase, vec3(0.32, 0.44, 0.58), snowDust * 0.58);
 
           // Refracted subsurface crack depth + frosty icy halo along bold pressure cracks + crisp white fractures
-          iceBase = mix(iceBase, vec3(0.18, 0.47, 0.65), crackDeep);
-          iceBase = mix(iceBase, vec3(0.60, 0.81, 0.92), crackHalo * 0.44);
-          iceBase = mix(iceBase, vec3(0.95, 0.98, 1.00), crackCore * 0.96);
+          iceBase = mix(iceBase, vec3(0.11, 0.26, 0.44), crackDeep * crackVis);
+          iceBase = mix(iceBase, vec3(0.44, 0.62, 0.80), crackHalo * 0.44);
+          iceBase = mix(iceBase, vec3(0.92, 0.96, 1.00), crackCore * 0.94);
 
-          // Fast analytical alpine sky reflection (avoids expensive per-pixel Rayleigh/Mie atmoSky integration!)
+          // Restrained alpine sky reflection (does NOT wash out dark blue ice at low grazing chase angles!)
           float ndv = max(dot(N, V), 0.0);
-          float fres = 0.055 + 0.945 * pow(1.0 - ndv, 4.2);
+          float fres = 0.035 + 0.52 * pow(1.0 - ndv, 4.4);
           vec3 R = reflect(-V, N);
-          vec3 skyRefl = mix(vec3(0.42, 0.62, 0.84), vec3(0.11, 0.27, 0.62), smoothstep(0.0, 0.65, max(R.y, 0.0)));
+          vec3 skyRefl = mix(vec3(0.22, 0.38, 0.64), vec3(0.06, 0.16, 0.42), smoothstep(0.0, 0.62, max(R.y, 0.0)));
 
-          float iceRough = mix(0.09, 0.30, clamp(crackHalo * 0.58 + frostPatch * 0.30, 0.0, 1.0));
+          float iceRough = mix(0.10, 0.34, clamp(crackHalo * 0.55 + snowDust * 0.45, 0.0, 1.0));
           float a2 = iceRough * iceRough;
           float denom = ndh * ndh * (a2 - 1.0) + 1.0;
           float ggx = a2 / (PI * denom * denom + 1e-5);
-          vec3 sunGlint = key * ggx * 0.20 * ndl;
+          vec3 sunGlint = key * ggx * 0.15 * ndl;
 
-          vec3 iceCol = iceBase * (key * ndl * 0.78 + amb * 0.94);
-          iceCol = mix(iceCol, skyRefl * 0.94, fres * mix(0.52, 0.08, crackCore));
-          iceCol += sunGlint * (1.0 - crackCore * 0.72);
+          vec3 iceCol = iceBase * (key * ndl * 0.72 + amb * 0.90);
+          iceCol = mix(iceCol, skyRefl * 0.84, fres * mix(0.34, 0.05, crackCore));
+          iceCol += sunGlint * (1.0 - crackCore * 0.75) * (1.0 - snowDust * 0.8);
 
-          col = mix(iceCol, snowCol, shoreSnow);
+          col = mix(iceCol, snowCol, totalSnow);
         }
 
         vec3 outC = atmoApply(col, vW);
-        float heat = mix(0.30, 0.35, shoreSnow);
+        float heat = mix(0.30, 0.35, totalSnow);
         oColor = vec4(outC * lakeAlpha, lakeAlpha);
         oData = vec4(heatApply(heat, vW - uCamPos) * lakeAlpha, dist * 0.001 * lakeAlpha, 0.0, lakeAlpha);
       }

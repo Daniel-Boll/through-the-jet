@@ -23,7 +23,8 @@ const PERM = new Uint8Array(512);
 const GX = new Float32Array(256);
 const GZ = new Float32Array(256);
 const FINE_TILE = new Float32Array(256 * 256);
-const GULLY_TILE = new Float32Array(256 * 256);
+const RIDGE_TILE = new Float32Array(512 * 512);
+const GULLY_TILE2 = new Float32Array(512 * 512);
 (() => {
   let s = 133791;
   const p = new Uint8Array(256);
@@ -53,21 +54,39 @@ const GULLY_TILE = new Float32Array(256 * 256);
       const a = pn(i * (16 / 256), j * (16 / 256), 16);
       const b = pn(i * (48 / 256) + 3.1, j * (48 / 256) - 1.7, 48);
       FINE_TILE[(j << 8) | i] = a * 0.72 + b * 0.28;
+    }
+  }
+  // 512x512 seamless sharp ridged-spur & V-gully tiles (~5 cycles per tile: span 1000m->200m, 400m->80m, 150m->30m)
+  for (let j = 0; j < 512; j++) {
+    const v0 = j / 512;
+    const row = j << 9;
+    for (let i = 0; i < 512; i++) {
+      const u0 = i / 512;
+      const wX = pn(u0 * 3.0 + 1.4, v0 * 3.0 - 0.9, 3) * 0.55;
+      const wZ = pn(u0 * 3.0 - 2.2, v0 * 3.0 + 3.1, 3) * 0.55;
+      const r1 = 1.0 - Math.abs(pn(u0 * 5.0 + wX, v0 * 5.0 + wZ, 5));
+      const r2 = 1.0 - Math.abs(pn(u0 * 10.0 + wX * 1.4 + 2.7, v0 * 10.0 + wZ * 1.4 - 1.9, 10));
+      // Signed sharp spur (+) / incised gully (-) centered near 0
+      RIDGE_TILE[row | i] = (Math.pow(r1, 1.45) * 0.68 + Math.pow(r2, 1.35) * 0.32) - 0.54;
 
-      // Strongly warped, asymmetric branching couloir tile (sparse broad unbroken faces + varied diagonal couloirs!)
-      const u0 = i / 256, v0 = j / 256;
-      const wA = pn(u0 * 3.0 + 1.3, v0 * 3.0 - 0.8, 3);
-      const wB = pn(u0 * 3.0 - 2.1, v0 * 3.0 + 3.4, 3);
-      const wx = u0 * 6.0 + wA * 1.85 + pn(u0 * 5.0 + 0.5, v0 * 5.0 + 1.7, 5) * 0.65;
-      const wz = v0 * 6.0 + wB * 1.85 + pn(u0 * 5.0 - 1.9, v0 * 5.0 - 0.6, 5) * 0.65;
-      const r1 = 1.0 - Math.abs(pn(wx, wz, 6));
-      const r2 = 1.0 - Math.abs(pn(wx * 1.45 + wz * 0.72 + 3.7, wz * 1.45 - wx * 0.72 - 2.1, 11));
-      const breakRaw = pn(u0 * 3.0 + 4.2, v0 * 3.0 - 2.9, 3) * 0.65 + pn(u0 * 5.0 - 1.4, v0 * 5.0 + 2.3, 5) * 0.35;
-      const breakMask = Math.max(0, Math.min(1, (breakRaw + 0.18) * 1.25));
-      GULLY_TILE[(j << 8) | i] = (r1 * r1 * r1 * 0.64 + r2 * r2 * 0.36) * breakMask;
+      const g1 = 1.0 - Math.abs(pn(u0 * 5.0 - wZ * 1.1 + 4.1, v0 * 5.0 + wX * 1.1 - 3.3, 5));
+      const g2 = 1.0 - Math.abs(pn(u0 * 11.0 + wX * 1.3 - 1.2, v0 * 11.0 - wZ * 1.3 + 5.7, 11));
+      GULLY_TILE2[row | i] = Math.pow(g1, 2.6) * 0.65 + Math.pow(g2, 2.3) * 0.35;
     }
   }
 })();
+
+function sampleTile512(tile, x, z, invSpan) {
+  let u = (x * invSpan) * 512.0;
+  let v = (z * invSpan) * 512.0;
+  const xi = Math.floor(u), zi = Math.floor(v);
+  const fx = u - xi, fz = v - zi;
+  const x0 = xi & 511, x1 = (xi + 1) & 511;
+  const z0 = (zi & 511) << 9, z1 = ((zi + 1) & 511) << 9;
+  const a = tile[z0 | x0] * (1 - fx) + tile[z0 | x1] * fx;
+  const b = tile[z1 | x0] * (1 - fx) + tile[z1 | x1] * fx;
+  return a + (b - a) * fz;
+}
 
 function gnoise(x, z) {
   const xi = Math.floor(x), zi = Math.floor(z);
@@ -359,27 +378,45 @@ function planSpiresAndOutcrops(course, cf) {
     return sampleCoarse(cf.clear, x, z);
   };
 
-  // 1. Course-framing serrated sawtooth spire rows (respects high ridge overlooks vs valley walls!)
+  // 1. Course-framing serrated sawtooth spire rows (respects sunward shade ridges vs open valley overlooks!)
+  const sunAz = 80 * Math.PI / 180;
+  const sunX = Math.sin(sunAz), sunZ = -Math.cos(sunAz);
   for (let s = 140; s < course.length - 140; s += 290) {
     course.at(s, f);
     const isForest = f.kind === 1, isLake = f.kind === 2, isCanyon = f.kind === 3, isTunnel = f.kind === 4;
     const relAlt = elevSpan > 90 ? (f.floor - cf.minFloor) / elevSpan : 0; // 0 = valley/lake, 1 = high summit crest
     const sideWave = Math.sin(s * 0.00145 + 0.6);
+    const sunR = f.right.x * sunX + f.right.z * sunZ; // >0 sun on right, <0 sun on left
+    const isClimbing = f.tan.y > 0.025;
 
     for (const side of [-1, 1]) {
-      // On high climbing ridges/summits (relAlt > 0.55, e.g. Gate 4 climb!), keep the right flank as a dramatic
-      // stratified cliff wall (+1) and open the left flank (-1) into a sweeping glacial valley overlook (map.md Sec 1.4)!
-      const isHighRidge = relAlt > 0.52 && f.kind === 0;
-      const dominant = isHighRidge ? (side > 0) : (side * sideWave > -0.15);
-      const keepProb = isCanyon ? 0.90 : isTunnel ? 0.72 : isHighRidge ? (dominant ? 0.88 : 0.14) : (dominant ? 0.78 : 0.44);
+      // Check if we're on the open wooded right plain approaching a tunnel (Valley Road right side -> push ridges way back!)
+      let dTunAhead = 1e9, dCanAhead = 1e9;
+      for (let si = 0; si < course.segments.length; si++) {
+        const seg = course.segments[si];
+        if (seg.kind === 4) { const da = course.delta(s, seg.s0); if (da > 0 && da < dTunAhead) dTunAhead = da; }
+        else if (seg.kind === 3) { const da = course.delta(s, seg.s0); if (da > 0 && da < dCanAhead) dCanAhead = da; }
+      }
+      const isValleyRightPlain = side > 0 && dTunAhead > 180 && dTunAhead < 2400 && !(dTunAhead > 1120 && dTunAhead < 1480);
+      const isCanyonApproach = dCanAhead > 220 && dCanAhead < 1350;
+
+      // Sunward left mountain wall along West-leg lakes, climbs & forest sweepers casts crisp alpine blue shade!
+      const isSunLeftWall = side < 0 && sunR < -0.45 && (isLake || isForest || isClimbing);
+      // Only open a high-ridge downward overlook on non-sunward / post-crest flanks (never tear down the climb's sunward wall!)
+      const isHighRidge = relAlt > 0.52 && f.kind === 0 && !isSunLeftWall;
+      const dominant = isSunLeftWall ? true : isHighRidge ? (side > 0) : (side * sideWave > -0.15);
+      const keepProb = isValleyRightPlain ? 0.52 : isCanyon ? 0.90 : isSunLeftWall ? 0.92 : isTunnel ? 0.72 : isHighRidge ? (dominant ? 0.88 : 0.22) : (dominant ? 0.78 : 0.44);
       if (rnd() > keepProb) continue;
 
       let baseOff;
-      if (isCanyon) baseOff = 200 + rnd() * 230;
+      if (isValleyRightPlain) baseOff = 620 + rnd() * 340; // far jagged mountains behind the wide wooded valley plain!
+      else if (isCanyonApproach) baseOff = 360 + rnd() * 240; // keep 60-150 m wooded bench clear before V-notch peaks!
+      else if (isCanyon) baseOff = 200 + rnd() * 230;
       else if (isTunnel) baseOff = 250 + rnd() * 320;
-      else if (isLake) baseOff = dominant ? (360 + rnd() * 320) : (520 + rnd() * 420);
-      else if (isForest) baseOff = dominant ? (370 + rnd() * 290) : (560 + rnd() * 420);
-      else if (isHighRidge && dominant) baseOff = 185 + rnd() * 190; // towering summit rock cliff right beside climb!
+      else if (isLake) baseOff = isSunLeftWall ? (175 + rnd() * 195) : dominant ? (360 + rnd() * 320) : (520 + rnd() * 420);
+      else if (isForest) baseOff = isSunLeftWall ? (240 + rnd() * 240) : dominant ? (370 + rnd() * 290) : (560 + rnd() * 420);
+      else if (isSunLeftWall) baseOff = 290 + rnd() * 250; // tall alpine ridge flanking the climb's left side!
+      else if (isHighRidge && dominant) baseOff = 185 + rnd() * 190;
       else baseOff = dominant ? (220 + rnd() * 280) : (480 + rnd() * 400);
 
       const lat = side * (f.halfW + baseOff);
@@ -387,57 +424,70 @@ function planSpiresAndOutcrops(course, cf) {
       const cz = f.pos.z + f.right.z * lat;
       const cl = minClearance(cx, cz);
       const radius = 310 + rnd() * 210;
-      const lakePad = isLake ? 190 : isForest ? 155 : 65;
-      if (cl < radius * 0.62 + lakePad) continue;
+      const lakePad = isValleyRightPlain ? 320 : isCanyonApproach ? 175 : isLake ? (isSunLeftWall ? 42 : 190) : isForest ? (isSunLeftWall ? 75 : 155) : 65;
+      if (cl < radius * 0.60 + lakePad) continue;
 
-      const mainH = (230 + rnd() * 260 + (dominant ? 105 : 35)) * (isCanyon ? 1.12 : isHighRidge ? 0.88 : 1.0);
-      const ridgeAng = Math.atan2(f.tan.z, f.tan.x) + (rnd() - 0.5) * 0.80;
+      const mainH = (240 + rnd() * 255 + (dominant ? 105 : 40)) * (isCanyon ? 1.12 : isSunLeftWall ? 1.15 : isHighRidge ? 0.90 : 1.0);
+      const ridgeAng = Math.atan2(f.tan.z, f.tan.x) + (rnd() - 0.5) * 0.85;
       const rx = Math.cos(ridgeAng), rz = Math.sin(ridgeAng);
       const teeth = 3 + ((rnd() * 3) | 0);
       for (let t = 0; t < teeth; t++) {
         const u = (t - (teeth - 1) * 0.5);
-        const step = (0.34 + rnd() * 0.22) * radius;
+        const step = (0.32 + rnd() * 0.22) * radius;
         const tx = cx + rx * u * step + (rnd() - 0.5) * 75;
         const tz = cz + rz * u * step + (rnd() - 0.5) * 75;
-        const tr = radius * (0.64 + (1 - Math.abs(u) * 0.22) * 0.36) * (0.85 + rnd() * 0.30);
+        const tr = radius * (0.62 + (1 - Math.abs(u) * 0.18) * 0.36) * (0.85 + rnd() * 0.30);
         const tcl = minClearance(tx, tz);
-        if (tcl < tr * 0.54 + lakePad) continue;
-        const th = Math.min(tr * (0.88 + rnd() * 0.34), mainH * (t === (teeth >> 1) ? 1.0 : 0.62 + rnd() * 0.38));
+        if (tcl < tr * 0.52 + lakePad) continue;
+        const isMainTooth = t === (teeth >> 1) || (t === 0 && rnd() < 0.35);
+        const th = Math.min(tr * (0.94 + rnd() * 0.30), mainH * (isMainTooth ? (0.92 + rnd() * 0.14) : (0.58 + rnd() * 0.38)));
         nearRidges.push({
           x: tx, z: tz, h: th, r: tr,
           phase: rnd() * 6.283,
           ax: rx, az: rz,
-          stretch: 1.45 + rnd() * 0.85,
-          tilt: (rnd() - 0.5) * 0.55,
+          stretch: 1.50 + rnd() * 0.95,
+          tilt: (rnd() - 0.5) * 0.65,
         });
       }
     }
   }
 
   // 2. Massive majestic outer & interior alpine massifs (stamped fast on 512x512!)
-  for (let i = 0; i < 190; i++) {
-    const x = (rnd() - 0.5) * (SIZE - 800);
-    const z = (rnd() - 0.5) * (SIZE - 800);
-    const r = 420 + rnd() * 580;
+  for (let i = 0; i < 220; i++) {
+    const x = (rnd() - 0.5) * (SIZE - 700);
+    const z = (rnd() - 0.5) * (SIZE - 700);
+    const r = 420 + rnd() * 540;
     const cl = minClearance(x, z);
-    if (cl < r * 0.68 + 280) continue;
-    const h = Math.min(r * 1.12, 380 + rnd() * 560 * Math.min(1.25, cl / 1100));
+    if (cl < r * 0.64 + 240) continue;
+    const h = Math.min(r * 1.08, 390 + rnd() * 540 * Math.min(1.24, cl / 1050));
     const ang = rnd() * Math.PI;
     farMassifs.push({
       x, z, h, r,
       phase: rnd() * 6.283,
       ax: Math.cos(ang), az: Math.sin(ang),
-      stretch: 1.35 + rnd() * 0.90,
-      tilt: (rnd() - 0.5) * 0.60,
+      stretch: 1.45 + rnd() * 0.95,
+      tilt: (rnd() - 0.5) * 0.68,
     });
   }
 
-  // 3. Dramatic punctuated near-line rock outcrops / monolith spires (like f0284, f0296, one.png!)
+  // 3. Dramatic punctuated near-line rock outcrops / monolith spires (skip Valley Road right wooded plain & Canyon approach wooded benches!)
   for (let s = 120; s < course.length - 120; s += 200) {
     course.at(s, f);
     if (f.kind > 1) continue;
     if (rnd() > 0.72) continue;
     const side = rnd() < 0.5 ? -1 : 1;
+    let skipWooded = false;
+    for (let si = 0; si < course.segments.length; si++) {
+      const seg = course.segments[si];
+      if (seg.kind === 4 && side > 0) {
+        const da = course.delta(s, seg.s0);
+        if (da > 120 && da < 2450 && !(da > 1120 && da < 1480)) skipWooded = true;
+      } else if (seg.kind === 3) {
+        const da = course.delta(s, seg.s0);
+        if (da > 160 && da < 1450) skipWooded = true;
+      }
+    }
+    if (skipWooded) continue;
     const r = 28 + rnd() * 38;
     const off = f.halfW + 28 + r * 0.8 + rnd() * 190;
     const ox = f.pos.x + f.right.x * side * off;
@@ -459,12 +509,12 @@ function planSpiresAndOutcrops(course, cf) {
   return { nearRidges, farMassifs, outcrops };
 }
 
-// Fast algebraic jagged cathedral-ridge peak stamp (serrated multi-prong crests, ZERO smooth bullet tips!)
+// Fast algebraic jagged cathedral-ridge peak stamp (sharp faceted pyramidal arêtes & serrated horns, ZERO smooth bells!)
 function stampPeaks(grid, GN, gCell, peaks, cf, minCl, fadeCl, smoothK) {
   const cfClear = cf.clear, cfFloor = cf.refFloor, shift = GN === CN ? 0 : 1;
   for (let s = 0; s < peaks.length; s++) {
     const sp = peaks[s];
-    const rMax = sp.r * sp.stretch * 1.05;
+    const rMax = sp.r * sp.stretch * 1.08;
     const i0 = Math.max(0, Math.floor((sp.x - rMax + HALF) / gCell));
     const i1 = Math.min(GN - 1, Math.ceil((sp.x + rMax + HALF) / gCell));
     const j0 = Math.max(0, Math.floor((sp.z - rMax + HALF) / gCell));
@@ -479,14 +529,16 @@ function stampPeaks(grid, GN, gCell, peaks, cf, minCl, fadeCl, smoothK) {
         const wx = -HALF + (i + 0.5) * gCell, dx = wx - sp.x;
         const u = (dx * ax + dz * az) * invStr;
         const v0 = -dx * az + dz * ax;
-        const v = v0 * (v0 * tilt > 0 ? 1.38 : 0.84);
+        // Strongly asymmetric Dolomites dip-slope vs sheer scarp face
+        const v = v0 * (v0 * tilt > 0 ? 1.54 : 0.76);
 
-        const n1 = vnoiseFast(wx * 0.0052 + ph, wz * 0.0052 - ph);
-        const n2 = vnoiseFast(wx * 0.0135 - ph, wz * 0.0135 + ph);
+        const n1 = vnoiseFast(wx * 0.0056 + ph, wz * 0.0056 - ph);
+        const n2 = vnoiseFast(wx * 0.0155 - ph, wz * 0.0155 + ph);
         const au = u < 0 ? -u : u, av = v < 0 ? -v : v;
         const eu = Math.sqrt(u * u + v * v);
-        const diam = (au * 0.72 + av * 0.92);
-        const d = (eu * 0.58 + diam * 0.42 + n1 * sp.r * 0.22) * invR;
+        // Faceted angular ridge cross-section (sharp knife-edge roof along u, jagged cross-spurs along v)
+        const ridgeD = Math.max(au * 0.78 + av * 0.62, av * 1.06 + au * 0.34);
+        const d = (eu * 0.34 + ridgeD * 0.66 + n1 * sp.r * 0.25) * invR;
         if (d >= 1.0) continue;
 
         const ck = cRow + Math.min(CN - 1, i >> shift);
@@ -494,14 +546,410 @@ function stampPeaks(grid, GN, gCell, peaks, cf, minCl, fadeCl, smoothK) {
         if (cl < minCl) continue;
 
         const t = 1.0 - d;
-        const tooth = 0.72 + 0.28 * (1.0 - Math.abs(vnoiseFast(u * 0.012 + ph, v * 0.0055 - ph)));
-        const crag2 = 0.84 + 0.26 * (1.0 - Math.abs(n2));
-        const env = t * Math.sqrt(t);
-        const crestCut = t > 0.65 ? (1.0 - (t - 0.65) * 0.35 * (0.5 + 0.5 * vnoiseFast(wx * 0.018 + ph, wz * 0.018))) : 1.0;
-        const spireH = sp.h * env * tooth * crag2 * crestCut * sm(minCl, fadeCl, cl);
+        // Crisp broad-shouldered pyramidal alpine roof (linear V-crest at d=0, NOT skinny icicle horn or flat dome!)
+        const env = t * (0.72 + 0.28 * t);
+        // Natural multi-peak alpine crest line along the ridge spine (broad triangular shoulders + V-cols)
+        const spineTooth = 0.70 + 0.34 * (1.0 - Math.abs(vnoiseFast(u * 0.011 + ph, v * 0.004 - ph)));
+        // Secondary cross-spurs running perpendicular down the flanks
+        const crossSpur = 0.80 + 0.26 * (1.0 - Math.abs(vnoiseFast(u * 0.005 - ph, v * 0.013 + ph)));
+        const crag2 = 0.86 + 0.22 * (1.0 - Math.abs(n2));
+        // Subtle knife-edge ridge lift along v ~ 0
+        const areteKnife = 1.0 + 0.09 * sm(0.45, 0.0, av * invR) * sm(0.25, 0.80, t);
+        const spireH = sp.h * env * spineTooth * crossSpur * crag2 * areteKnife * sm(minCl, fadeCl, cl);
         const target = cfFloor[ck] + spireH;
         grid[row + i] = smax(grid[row + i], target, smoothK);
       }
+    }
+  }
+}
+
+// Top-level sync helper so V8 TurboFan JIT-compiles the 1024^2 fall-line ridge/gully erosion at full native speed
+function applyAlpineErosion(meso, cf, mCell) {
+  const mesoSmooth = new Float32Array(meso);
+  const blurTmp = new Float32Array(MN * MN);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let j = 0; j < MN; j++) {
+      const r = j * MN;
+      for (let i = 0; i < MN; i++) {
+        const i0 = i > 1 ? i - 2 : 0, i1 = i > 0 ? i - 1 : 0, i3 = i < MN - 1 ? i + 1 : MN - 1, i4 = i < MN - 2 ? i + 2 : MN - 1;
+        blurTmp[r + i] = (mesoSmooth[r + i0] + mesoSmooth[r + i1] + mesoSmooth[r + i] + mesoSmooth[r + i3] + mesoSmooth[r + i4]) * 0.2;
+      }
+    }
+    for (let j = 0; j < MN; j++) {
+      const r = j * MN;
+      const r0 = (j > 1 ? j - 2 : 0) * MN, r1 = (j > 0 ? j - 1 : 0) * MN;
+      const r3 = (j < MN - 1 ? j + 1 : MN - 1) * MN, r4 = (j < MN - 2 ? j + 2 : MN - 1) * MN;
+      for (let i = 0; i < MN; i++) {
+        mesoSmooth[r + i] = (blurTmp[r0 + i] + blurTmp[r1 + i] + blurTmp[r + i] + blurTmp[r3 + i] + blurTmp[r4 + i]) * 0.2;
+      }
+    }
+  }
+
+  const meso2 = new Float32Array(meso);
+  const cfClear = cf.clear, cfFloor = cf.refFloor;
+  const sc200 = 512.0 / 1000.0, sc80 = 512.0 / 400.0, scCr = 512.0 / 340.0;
+  for (let j = 2; j < MN - 2; j++) {
+    const row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN;
+    const wz = -HALF + (j + 0.5) * mCell;
+    const tz200 = wz * sc200, tz80 = wz * sc80, tzCr = (wz - 220.0) * scCr;
+    for (let i = 2; i < MN - 2; i++) {
+      const k = row + i, h = meso[k];
+      const ck = cRow + Math.min(CN - 1, i >> 1);
+      const cl = cfClear[ck];
+      if (cl < 24) continue;
+
+      const gxL = (meso[k + 1] - meso[k - 1]) * (0.5 / mCell);
+      const gzL = (meso[k + MN] - meso[k - MN]) * (0.5 / mCell);
+      const slope2 = gxL * gxL + gzL * gzL;
+      const elev = h - cfFloor[ck];
+      const crestRaw = h - mesoSmooth[k];
+      if (slope2 < 0.025 && (elev < 60 || crestRaw < 1.0)) continue;
+
+      const slope = Math.sqrt(slope2);
+      let fx = (mesoSmooth[k + 2] - mesoSmooth[k - 2]) * (0.25 / mCell);
+      let fz = (mesoSmooth[k + MN * 2] - mesoSmooth[k - MN * 2]) * (0.25 / mCell);
+      let fl = Math.hypot(fx, fz);
+      if (fl < 0.06) { fx = gxL; fz = gzL; fl = slope; }
+      const ux = fl > 1e-4 ? fx / fl : 1.0;
+      const uz = fl > 1e-4 ? fz / fl : 0.0;
+
+      const wx = -HALF + (i + 0.5) * mCell;
+      const clW = sm(24, 115, cl);
+      const slopeW = sm(0.14, 0.78, slope);
+      const elevW = sm(25, 220, elev);
+      const crestW = sm(0.0, 18.0, crestRaw) * sm(70, 260, elev);
+      const mask = clW * Math.max(slopeW, crestW * 0.85) * (0.35 + 0.65 * elevW);
+
+      // 1. ~200 m fall-line ridges & broad couloirs (5-tap LIC along uphill fall-line, step 44 m)
+      const tx200 = wx * sc200, du200x = ux * (44.0 * sc200), du200z = uz * (44.0 * sc200);
+      const r200 =
+        RIDGE_TILE[(((tz200 - du200z * 2) | 0) & 511) << 9 | (((tx200 - du200x * 2) | 0) & 511)] * 0.15 +
+        RIDGE_TILE[(((tz200 - du200z)     | 0) & 511) << 9 | (((tx200 - du200x)     | 0) & 511)] * 0.22 +
+        RIDGE_TILE[(((tz200)              | 0) & 511) << 9 | (((tx200)              | 0) & 511)] * 0.26 +
+        RIDGE_TILE[(((tz200 + du200z)     | 0) & 511) << 9 | (((tx200 + du200x)     | 0) & 511)] * 0.22 +
+        RIDGE_TILE[(((tz200 + du200z * 2) | 0) & 511) << 9 | (((tx200 + du200x * 2) | 0) & 511)] * 0.15;
+
+      // 2. ~80 m fall-line ribs & sharp incised V-couloirs (5-tap LIC along uphill fall-line, step 18 m)
+      const tx80 = wx * sc80, du80x = ux * (18.0 * sc80), du80z = uz * (18.0 * sc80);
+      const rx80 = tx80 + 217.6, rz80 = tz80 - 115.2;
+      const r80 =
+        RIDGE_TILE[(((rz80 - du80z * 2) | 0) & 511) << 9 | (((rx80 - du80x * 2) | 0) & 511)] * 0.15 +
+        RIDGE_TILE[(((rz80 - du80z)     | 0) & 511) << 9 | (((rx80 - du80x)     | 0) & 511)] * 0.22 +
+        RIDGE_TILE[(((rz80)             | 0) & 511) << 9 | (((rx80)             | 0) & 511)] * 0.26 +
+        RIDGE_TILE[(((rz80 + du80z)     | 0) & 511) << 9 | (((rx80 + du80x)     | 0) & 511)] * 0.22 +
+        RIDGE_TILE[(((rz80 + du80z * 2) | 0) & 511) << 9 | (((rx80 + du80x * 2) | 0) & 511)] * 0.15;
+      const g80 =
+        GULLY_TILE2[(((tz80 - du80z * 2) | 0) & 511) << 9 | (((tx80 - du80x * 2) | 0) & 511)] * 0.16 +
+        GULLY_TILE2[(((tz80 - du80z)     | 0) & 511) << 9 | (((tx80 - du80x)     | 0) & 511)] * 0.22 +
+        GULLY_TILE2[(((tz80)             | 0) & 511) << 9 | (((tx80)             | 0) & 511)] * 0.24 +
+        GULLY_TILE2[(((tz80 + du80z)     | 0) & 511) << 9 | (((tx80 + du80x)     | 0) & 511)] * 0.22 +
+        GULLY_TILE2[(((tz80 + du80z * 2) | 0) & 511) << 9 | (((tx80 + du80x * 2) | 0) & 511)] * 0.16;
+
+      const amp200 = (26.0 + 16.0 * crestW) * mask;
+      const amp80  = (13.0 + 8.0 * crestW) * mask;
+      const gullyCut = g80 * 24.0 * slopeW * clW * (0.45 + 0.55 * elevW);
+
+      // 3. Stepped rock bands (gently tilted, fault-warped geological terraces that trap crisp snow ledges on steep walls!)
+      const warpS = vnoiseFast(wx * 0.00105 + 2.4, wz * 0.00105 - 3.8) * 36.0
+                  + vnoiseFast(wx * 0.0027 - 5.1, wz * 0.0027 + 1.9) * 14.0;
+      const bCoord = (h + wx * 0.068 - wz * 0.046 + warpS) * (1 / 34.0);
+      const bFrac = bCoord - Math.floor(bCoord);
+      const terrace = (sm(0.14, 0.54, bFrac) - bFrac) * 13.5;
+      const bandMask = sm(0.26, 0.88, slope) * sm(36, 120, cl) * elevW;
+
+      const crestJagged = crestW > 0.02
+        ? RIDGE_TILE[((tzCr | 0) & 511) << 9 | ((((wx + 310.0) * scCr) | 0) & 511)] * 10.5 * crestW * clW
+        : 0.0;
+
+      meso2[k] = h + r200 * amp200 + r80 * amp80 - gullyCut + terrace * bandMask + crestJagged;
+    }
+  }
+
+  // Single concave-only pit-relief pass (NEVER rounds off peaks or sharp ridges!)
+  meso.set(meso2);
+  for (let j = 1; j < MN - 1; j++) {
+    const row = j * MN;
+    for (let i = 1; i < MN - 1; i++) {
+      const k = row + i, h = meso2[k];
+      const avg = (meso2[k - 1] + meso2[k + 1] + meso2[k - MN] + meso2[k + MN]) * 0.25;
+      if (avg > h) meso[k] = h + (avg - h) * 0.22;
+    }
+  }
+
+  // Precompute 1024x1024 fall-line step vectors & slope masks ONCE for O(1) lookup in the 4096^2 upsample!
+  const mesoUx = new Float32Array(MN * MN);
+  const mesoUz = new Float32Array(MN * MN);
+  const mesoSlW = new Float32Array(MN * MN);
+  const mesoBandW = new Float32Array(MN * MN);
+  const texStep = (10.0 * 512.0) / 150.0;
+  for (let j = 1; j < MN - 1; j++) {
+    const row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN;
+    for (let i = 1; i < MN - 1; i++) {
+      const k = row + i;
+      const ck = cRow + Math.min(CN - 1, i >> 1);
+      if (cfClear[ck] < 18) continue;
+      const elev = meso[k] - cfFloor[ck];
+      if (elev < 20) continue;
+      const gx = (meso[k + 1] - meso[k - 1]) * (0.5 / mCell);
+      const gz = (meso[k + MN] - meso[k - MN]) * (0.5 / mCell);
+      const sl2 = gx * gx + gz * gz;
+      if (sl2 < 0.045) continue;
+      const sl = Math.sqrt(sl2);
+      mesoUx[k] = (gx / sl) * texStep;
+      mesoUz[k] = (gz / sl) * texStep;
+      const eW = sm(20, 105, elev);
+      mesoSlW[k] = sm(0.22, 0.85, sl) * eW;
+      mesoBandW[k] = sm(0.38, 1.02, sl) * eW;
+    }
+  }
+  return { mesoUx, mesoUz, mesoSlW, mesoBandW };
+}
+
+// Top-level sync helper for 128-row chunks of the 4096^2 upsample so V8 TurboFan compiles the inner loop to native machine code!
+function upsample4096Chunk(
+  j0, j1, course, cf, mesoFinal, mesoUx, mesoUz, mesoSlW, mesoBandW,
+  hx0, hx1, hx2, hx3, rowW, tmpRows, state,
+  tunnels, canyons, flatPin, nearCanyon, tightL, tightR, hasSlope, data, holeData, ref
+) {
+  const cfClear = cf.clear, cfRefFloor = cf.refFloor, cfIdx = cf.idx, cfKind = cf.kind;
+  const cFloor = course.samples.floor;
+  const fillHRow = (my, buf) => {
+    const cy = my < 0 ? 0 : my >= MN ? MN - 1 : my;
+    const r = cy * MN;
+    for (let i = 0; i < N; i++) {
+      const s4 = (i & 3) << 2;
+      buf[i] = mesoFinal[r + hx0[i]] * rowW[s4]
+             + mesoFinal[r + hx1[i]] * rowW[s4 + 1]
+             + mesoFinal[r + hx2[i]] * rowW[s4 + 2]
+             + mesoFinal[r + hx3[i]] * rowW[s4 + 3];
+    }
+  };
+  const sc30 = 512.0 / 150.0;
+
+  for (let j = j0; j < j1; j++) {
+    const my = Math.floor(j * 0.25 - 0.375);
+    if (my !== state.cachedMy) {
+      if (my === state.cachedMy + 1) {
+        const rec = tmpRows[0];
+        tmpRows[0] = tmpRows[1]; tmpRows[1] = tmpRows[2]; tmpRows[2] = tmpRows[3]; tmpRows[3] = rec;
+        fillHRow(my + 2, tmpRows[3]);
+      } else {
+        fillHRow(my - 1, tmpRows[0]);
+        fillHRow(my, tmpRows[1]);
+        fillHRow(my + 1, tmpRows[2]);
+        fillHRow(my + 2, tmpRows[3]);
+      }
+      state.cachedMy = my;
+    }
+    const sz4 = (j & 3) << 2;
+    const wz0 = rowW[sz4], wz1 = rowW[sz4 + 1], wz2 = rowW[sz4 + 2], wz3 = rowW[sz4 + 3];
+    const r0 = tmpRows[0], r1 = tmpRows[1], r2 = tmpRows[2], r3 = tmpRows[3];
+
+    const z = -HALF + (j + 0.5) * CELL;
+    const outRow = j * N;
+    const cRow = Math.min(CN - 1, j >> 3) * CN;
+    const mRow = Math.min(MN - 2, Math.max(1, j >> 2)) * MN;
+    const fRow = (j & 255) << 8;
+    const sRow = ((j >> 2) & 255) << 8;
+    const tzBase = z * sc30;
+
+    for (let i = 0; i < N; i++) {
+      let h = r0[i] * wz0 + r1[i] * wz1 + r2[i] * wz2 + r3[i] * wz3;
+      const ck = cRow + Math.min(CN - 1, i >> 3);
+      const cClear = cfClear[ck];
+
+      if (cClear > 110) {
+        const mk = mRow + (i >> 2);
+        const slW = mesoSlW[mk];
+        if (slW > 0.005) {
+          const x = -HALF + (i + 0.5) * CELL;
+          const tx = x * sc30;
+          const dux = mesoUx[mk], duz = mesoUz[mk];
+          const rx0 = (tx - dux + 249.0) | 0, rz0 = (tzBase - duz - 140.0) | 0;
+          const rx1 = (tx       + 249.0) | 0, rz1 = (tzBase       - 140.0) | 0;
+          const rx2 = (tx + dux + 249.0) | 0, rz2 = (tzBase + duz - 140.0) | 0;
+          const r30 = RIDGE_TILE[((rz0 & 511) << 9) | (rx0 & 511)] * 0.28
+                    + RIDGE_TILE[((rz1 & 511) << 9) | (rx1 & 511)] * 0.44
+                    + RIDGE_TILE[((rz2 & 511) << 9) | (rx2 & 511)] * 0.28;
+          const gx0 = (tx - dux) | 0, gz0 = (tzBase - duz) | 0;
+          const gx1 = tx | 0,         gz1 = tzBase | 0;
+          const gx2 = (tx + dux) | 0, gz2 = (tzBase + duz) | 0;
+          const g30 = GULLY_TILE2[((gz0 & 511) << 9) | (gx0 & 511)] * 0.28
+                    + GULLY_TILE2[((gz1 & 511) << 9) | (gx1 & 511)] * 0.44
+                    + GULLY_TILE2[((gz2 & 511) << 9) | (gx2 & 511)] * 0.28;
+          let delta30 = (r30 * 9.5 - g30 * 8.5) * slW;
+          const bw = mesoBandW[mk];
+          if (bw > 0.01) {
+            // Bold slanted stepped geological rock strata ledges (~18 m period, dipping ~8-12 deg across mountain faces!)
+            const b18 = (h + x * 0.135 - z * 0.095 + FINE_TILE[fRow | (i & 255)] * 7.0) * (1 / 18.0);
+            const bf = b18 - Math.floor(b18);
+            delta30 += (sm(0.14, 0.46, bf) - bf) * 5.2 * bw;
+          }
+          h += delta30;
+        }
+        const elev = h - cfRefFloor[ck];
+        h += FINE_TILE[fRow | (i & 255)] * (elev > 55 ? 2.4 : 1.0);
+      } else {
+        const nearIdx = cfIdx[ck];
+        const nearKind = cfKind[nearIdx];
+        if (!hasSlope && cClear < -32 && nearKind <= 2) {
+          if (nearKind === 2) {
+            h = cFloor[nearIdx] - 0.08;
+          } else {
+            const pin = flatPin[nearIdx];
+            const swell = FINE_TILE[sRow | ((i >> 2) & 255)] * 0.5 + 0.5;
+            h = cFloor[nearIdx] - 0.10 - swell * 1.8 * (1 - pin);
+          }
+        } else {
+          const x = -HALF + (i + 0.5) * CELL;
+          if (cClear > 22) {
+            const amp = cClear > 88 ? 1.0 : (cClear - 22) * (1 / 66);
+            if (nearKind <= 1) {
+              const mk = mRow + (i >> 2);
+              const slW = mesoSlW[mk] * amp;
+              if (slW > 0.005) {
+                const tx = x * sc30;
+                const dux = mesoUx[mk], duz = mesoUz[mk];
+                const rx0 = (tx - dux + 249.0) | 0, rz0 = (tzBase - duz - 140.0) | 0;
+                const rx1 = (tx       + 249.0) | 0, rz1 = (tzBase       - 140.0) | 0;
+                const rx2 = (tx + dux + 249.0) | 0, rz2 = (tzBase + duz - 140.0) | 0;
+                const r30 = RIDGE_TILE[((rz0 & 511) << 9) | (rx0 & 511)] * 0.28
+                          + RIDGE_TILE[((rz1 & 511) << 9) | (rx1 & 511)] * 0.44
+                          + RIDGE_TILE[((rz2 & 511) << 9) | (rx2 & 511)] * 0.28;
+                const gx0 = (tx - dux) | 0, gz0 = (tzBase - duz) | 0;
+                const gx1 = tx | 0,         gz1 = tzBase | 0;
+                const gx2 = (tx + dux) | 0, gz2 = (tzBase + duz) | 0;
+                const g30 = GULLY_TILE2[((gz0 & 511) << 9) | (gx0 & 511)] * 0.28
+                          + GULLY_TILE2[((gz1 & 511) << 9) | (gx1 & 511)] * 0.44
+                          + GULLY_TILE2[((gz2 & 511) << 9) | (gx2 & 511)] * 0.28;
+                let dClose = (r30 * 8.5 - g30 * 7.5) * slW;
+                const bw = mesoBandW[mk] * amp;
+                if (bw > 0.01) {
+                  const b18 = (h + x * 0.135 - z * 0.095 + FINE_TILE[fRow | (i & 255)] * 7.0) * (1 / 18.0);
+                  const bf = b18 - Math.floor(b18);
+                  dClose += (sm(0.14, 0.46, bf) - bf) * 4.6 * bw;
+                }
+                h += dClose;
+              }
+            }
+            const elev = h - cfRefFloor[ck];
+            h += FINE_TILE[fRow | (i & 255)] * (elev > 55 ? 2.2 : 0.9) * amp;
+          }
+          refineCourse(course, nearIdx, x, z, ref);
+          const lat = ref.absLat, hw = ref.halfW, fl = ref.floor, clH = ref.ceil, knd = ref.kind;
+
+          let dPortal = -999;
+          if (knd === 4 || flatPin[ref.i] > 0.85) {
+            for (let ti = 0; ti < tunnels.length; ti++) {
+              const tg = tunnels[ti];
+              const d0 = course.delta(tg.s0, ref.s);
+              const d1 = course.delta(ref.s, tg.s1);
+              if (d0 >= -18.0 && d1 >= -18.0) {
+                dPortal = Math.min(d0, d1);
+                break;
+              }
+            }
+          }
+
+          let dCanyon = -999;
+          if (knd === 3 || nearCanyon[ref.i]) {
+            for (let ci2 = 0; ci2 < canyons.length; ci2++) {
+              const cg = canyons[ci2];
+              const c0 = course.delta(cg.s0, ref.s);
+              const c1 = course.delta(ref.s, cg.s1);
+              if (c0 >= -220.0 && c1 >= -220.0) {
+                dCanyon = Math.min(c0, c1);
+                break;
+              }
+            }
+          }
+
+          if (knd === 4 || dPortal > -18.0) {
+            const tunH = clH - fl;
+            if (dPortal <= 0.0) {
+              if (lat <= hw + 10.0) {
+                h = fl;
+              } else if (lat < hw + 92.0) {
+                const t = sm(hw + 10.0, hw + 92.0, lat);
+                const flankCap = fl + tunH * 0.72 * t + 26.0 * t;
+                h = fl * (1 - t) + Math.min(Math.max(fl + 3.0, h), flankCap + Math.max(0, h - flankCap) * 0.55) * t;
+              }
+            } else if (dPortal < 145.0) {
+              const rRamp = sm(6.0, 64.0, dPortal);
+              const uRamp = sm(50.0, 142.0, dPortal);
+              const latT = sm(hw + 16.0, hw + 102.0, lat);
+              const baseH = fl + (tunH + 6.0) * Math.max(rRamp, latT * 0.62) + 78.0 * uRamp;
+              const flankH = Math.max(baseH, fl + (tunH + 14.0) * latT + 22.0 * latT * sm(0.0, 58.0, dPortal));
+              const blend = Math.max(sm(70.0, 136.0, dPortal), sm(hw + 60.0, hw + 124.0, lat));
+              const target = baseH * (1 - latT * 0.5) + flankH * (latT * 0.5);
+              const mesoSafe = Math.max(clH + 10.0, h);
+              h = Math.max(fl, target * (1 - blend) + Math.max(target, mesoSafe) * blend);
+            } else {
+              h = Math.max(h, clH + 28.0 + 75.0 * sm(95, 220, dPortal));
+            }
+            if (dPortal >= -12.0 && dPortal <= 64.0) {
+              const tHood = Math.max(0, Math.min(1, dPortal / 18.0));
+              const rOut = dPortal <= 0.0
+                ? hw + 8.5
+                : (hw * 1.78 + 4.5) * (1.0 - tHood) + (hw + 4.5) * tHood;
+              if (lat < rOut) {
+                const yTop = (clH - hw) + Math.sqrt(Math.max(0, rOut * rOut - lat * lat));
+                if (h > fl + 0.30 && h < yTop + 6.5) holeData[outRow + i] = 255;
+              }
+            }
+          } else if (knd === 2) {
+            const flatW = hw + 88;
+            if (lat <= flatW) h = fl - 0.08;
+            else if (lat < flatW + 85) {
+              const t = sm(flatW, flatW + 85, lat);
+              h = (fl - 0.08) * (1 - t) + Math.max(fl + 0.5, h) * t;
+            }
+          } else if (knd === 3 || dCanyon >= 0.0) {
+            const innerFoot = hw + 6.0 + 8.0 * sm(0.0, 55.0, dCanyon);
+            const outerRim = innerFoot + 36.0 + 4.0 * sm(0.0, 80.0, dCanyon);
+            const hSmooth = r0[i] * wz0 + r1[i] * wz1 + r2[i] * wz2 + r3[i] * wz3;
+            const hBase = lat < outerRim + 18.0 ? hSmooth : h;
+            if (lat <= innerFoot) {
+              h = fl;
+            } else if (lat <= outerRim) {
+              const rimH = Math.max(clH + 14.0, hBase);
+              h = fl + (rimH - fl) * sm(innerFoot, outerRim, lat);
+            } else if (lat < outerRim + 45.0) {
+              const rimTarget = Math.max(clH + 14.0, hBase);
+              const tOut = sm(outerRim, outerRim + 45.0, lat);
+              h = rimTarget * (1 - tOut) + Math.max(clH + 10.0, h) * tOut;
+            }
+          } else {
+            const pin = flatPin[ref.i];
+            const damp = 1.0 - pin * 0.88;
+            // Bold rolling snow drifts, wind-carved ridges & shallow meandering gullies large enough to read through speed blur!
+            const sw145 = vnoiseFast(x * 0.0069 + 1.3, z * 0.0069 - 2.7);
+            const dr68  = vnoiseFast(x * 0.0148 - 4.1, z * 0.0148 + 3.2);
+            const ridge36 = (1.0 - Math.abs(vnoiseFast(x * 0.027 + 2.4, z * 0.027 - 5.1))) * 2.0 - 1.0;
+            const gully55 = 1.0 - Math.abs(vnoiseFast(x * 0.017 - 1.9, z * 0.017 + 4.3));
+            let relief = (sw145 * 3.8 + dr68 * 3.2 + ridge36 * 2.1 - (gully55 * gully55 - 0.35) * 3.4) * damp;
+            // Stay safely below test-pilot flight envelope on centerline while allowing bolder drifts toward corridor flanks!
+            const maxUp = 4.2 + 3.4 * sm(22, 68, lat);
+            if (relief > maxUp) relief = maxUp + (relief - maxUp) * 0.22;
+            if (relief < -6.2) relief = -6.2 + (relief + 6.2) * 0.25;
+            const tightEdge = ref.lat > 0 ? tightR[ref.i] : tightL[ref.i];
+            const canMouthT = dCanyon > -220.0 ? sm(-220.0, 0.0, dCanyon) : 0.0;
+            const footLat = hw + 2.5 + 3.5 * canMouthT;
+            const blendSpan = (62.0 - 38.0 * tightEdge) * (1 - canMouthT) + 36.0 * canMouthT;
+            const hSmooth = canMouthT > 0.05 ? (r0[i] * wz0 + r1[i] * wz1 + r2[i] * wz2 + r3[i] * wz3) : h;
+            const hWall = h * (1 - canMouthT) + Math.max(clH + 14.0, hSmooth) * canMouthT;
+            if (lat <= footLat) {
+              h = fl + relief * (1 - canMouthT * 0.92);
+            } else if (lat < footLat + blendSpan) {
+              const t = sm(footLat, footLat + blendSpan, lat);
+              const edgeH = fl + relief * (1 - canMouthT * 0.92);
+              h = edgeH * (1 - t) + hWall * t;
+            }
+          }
+        }
+      }
+
+      data[outRow + i] = h;
     }
   }
 }
@@ -526,42 +974,57 @@ export async function bakeHeights(course, progress) {
   await maybeYield(0.11);
 
   // ---- Stage 3: Macro Alpine Skeleton + Far Massifs on 512x512 ----
-  // Course-driven valley wall tightness (0 = open alpine valley, 1 = steep mountain walls close to halfW):
-  // automatically tightens approaching tunnels (f0020), approaching canyons (f0172/f0182), and beside cliff landmarks (f0106 right)!
+  // Course-driven valley wall tightness + wooded apron widths (0 = standard, >0 = wide gentle <30-deg wooded plain/bench!):
+  // - Approaching a tunnel: left side has alpine walls; right side opens into a wide wooded plain (except ONE leaning buttress
+  //   at the start of the valley ~f29, and tightening only right at the portal mouth!) matching video f29-f37.
+  // - Approaching a canyon: both sides keep a 60-150 m wooded gentle bench (<30 deg) before rising into a jagged V-notch!
   const tightL = new Float32Array(course.n);
   const tightR = new Float32Array(course.n);
+  const woodedL = new Float32Array(course.n); // m of gentle (<30 deg) wooded bench outside halfW on left
+  const woodedR = new Float32Array(course.n); // m of gentle (<30 deg) wooded plain outside halfW on right
   for (let i = 0; i < course.n; i++) {
     const s = i * course.DS;
-    let tl = 0, tr = 0;
+    let tl = 0, tr = 0, wl = 0, wr = 0;
     for (let si = 0; si < course.segments.length; si++) {
       const seg = course.segments[si];
       if (seg.kind === 4) {
-        // Funnel into tunnel portal mountain wall (tight right through f0020 & f0036!)
         const dAhead = course.delta(s, seg.s0);
-        if (dAhead > -80 && dAhead < 2200) {
-          const w = sm(2200, 620, dAhead) * sm(-80, 20, dAhead);
-          tl = Math.max(tl, w * 0.95);
-          tr = Math.max(tr, w * 0.95);
+        if (dAhead > -80 && dAhead < 2500) {
+          // Left side rises cleanly along the valley wall, easing smoothly into the tunnel shoulder in the final 160 m (no abrupt cut!)
+          const wL = sm(2100, 520, dAhead) * sm(-40, 140, dAhead);
+          tl = Math.max(tl, wL * 0.86);
+          // Right side: ONE localized leaning rock buttress at valley start (~1150-1500 m ahead, video f29), NO sheer 350 m cliff right beside the tunnel mouth!
+          const wButtress = sm(1620, 1380, dAhead) * sm(1020, 1220, dAhead) * 0.82;
+          tr = Math.max(tr, wButtress);
+          // Wide wooded snow plain on the right side of Valley Road (s 4447..6968): sweeps gently right up to the tunnel mouth (video f0035/f0039)!
+          const upperPlain = sm(2520, 2150, dAhead) * sm(1420, 1650, dAhead) * 175;
+          const lowerPlain = sm(1180, 960, dAhead) * sm(-35, 110, dAhead) * 300;
+          wr = Math.max(wr, upperPlain, lowerPlain);
         }
       } else if (seg.kind === 3) {
-        // Funnel both sides tightly into canyon entrance massif (f0172, f0182!)
         const dAhead = course.delta(s, seg.s0);
-        if (dAhead > -120 && dAhead < 2350) {
-          const w = sm(2350, 720, dAhead) * sm(-120, 40, dAhead);
-          tl = Math.max(tl, w);
-          tr = Math.max(tr, w);
+        if (dAhead > -120 && dAhead < 1800) {
+          // Tighten into the canyon mouth ONLY in the final 220 m; across s 15013..15936 (dAhead 260..1183) keep a full 155 m <35 deg wooded bench on BOTH sides!
+          const wMouth = sm(230, 35, dAhead) * sm(-120, 40, dAhead);
+          tl = Math.max(tl, wMouth);
+          tr = Math.max(tr, wMouth);
+          const wBench = sm(1620, 1220, dAhead) * sm(110, 240, dAhead) * 180;
+          wl = Math.max(wl, wBench);
+          wr = Math.max(wr, wBench);
         }
-        // Also gentle canyon exit walls
+        // Canyon exit walls (keep right side open on exit ramp so sun stands low on the right!)
         const dExit = course.delta(seg.s1, s);
-        if (dExit > -60 && dExit < 650) {
-          const w = sm(650, 80, dExit) * 0.65;
+        if (dExit > -60 && dExit < 550) {
+          const w = sm(550, 80, dExit) * 0.62;
           tl = Math.max(tl, w);
-          tr = Math.max(tr, w);
+          tr = Math.max(tr, w * 0.35);
         }
       }
     }
     tightL[i] = tl;
     tightR[i] = tr;
+    woodedL[i] = wl;
+    woodedR[i] = wr;
   }
   const landmarks0 = course.landmarks || [];
   for (let li = 0; li < landmarks0.length; li++) {
@@ -570,18 +1033,22 @@ export async function bakeHeights(course, progress) {
       const len = course.delta(lm.s0, lm.s1);
       if (len <= 0) continue;
       const arr = (lm.side || 1) > 0 ? tightR : tightL;
-      const i0 = Math.floor((lm.s0 - 320) / course.DS), i1 = Math.ceil((lm.s1 + 280) / course.DS);
+      const i0 = Math.floor((lm.s0 - 90) / course.DS), i1 = Math.ceil((lm.s1 + 120) / course.DS);
       for (let k = i0; k <= i1; k++) {
         const idx = ((k % course.n) + course.n) % course.n;
         const s = idx * course.DS;
         const d0 = course.delta(lm.s0, s), d1 = course.delta(s, lm.s1);
-        const w = sm(-320, 120, d0) * sm(-280, 120, d1);
+        // Gentle tightness only along the cliff itself (never builds a giant 600 m snow wall before the cliff in f93-f98!)
+        const w = sm(-90, 140, d0) * sm(-120, 140, d1) * 0.42;
         if (w > arr[idx]) arr[idx] = w;
       }
     }
   }
 
   const macro = new Float32Array(CN * CN);
+  const sunAzM = 80 * Math.PI / 180;
+  const sunXM = Math.sin(sunAzM), sunZM = -Math.cos(sunAzM);
+  const cRight = course.samples.right, cTan = course.samples.tan;
   for (let j = 0; j < CN; j++) {
     const z = -HALF + (j + 0.5) * cf.cell, row = j * CN;
     for (let i = 0; i < CN; i++) {
@@ -593,49 +1060,59 @@ export async function bakeHeights(course, progress) {
       const sAlong = nearIdx * course.DS;
       const relAlt = elevSpan > 90 ? Math.max(0, Math.min(1, (base - cf.minFloor) / elevSpan)) : 0;
       const tight = cf.signedSide[ck] > 0 ? tightR[nearIdx] : tightL[nearIdx];
+      const woodW = cf.signedSide[ck] > 0 ? woodedR[nearIdx] : woodedL[nearIdx];
       const sideBias = cf.signedSide[ck] * Math.sin(sAlong * 0.00145 + 0.6);
       const openPad = sideBias < 0 ? 185 * (1 - tight) : 0;
+      const sunR = cRight[nearIdx * 3] * sunXM + cRight[nearIdx * 3 + 2] * sunZM;
+      const isClimb = cTan[nearIdx * 3 + 1] > 0.025;
+      // Close shaded mountain wall on sunward left flank of lake, climb & forest sweeper!
+      const sunLeftWall = cf.signedSide[ck] < 0 && sunR < -0.42 && (nearKind === 2 || nearKind === 1 || isClimb);
 
-      // On high climbing ridges/summits (relAlt > 0.52), open a dramatic downward glacial-valley overlook
-      // on the left flank (cf.signedSide < 0) while raising a towering rock wall on the right!
+      // Only open a high-ridge downward valley overlook on non-sunward / post-crest slopes (NEVER tear down the climb's sunward wall!)
       let valleyDrop = 0;
-      if (elevSpan > 90 && nearKind === 0 && relAlt > 0.45 && cf.signedSide[ck] < 0 && cl > 30 && tight < 0.5) {
-        valleyDrop = sm(30, 560, cl) * sm(0.45, 0.92, relAlt) * Math.min(260, elevSpan * 0.45) * (1 - tight * 2);
+      if (elevSpan > 90 && nearKind === 0 && relAlt > 0.55 && cf.signedSide[ck] < 0 && cl > 40 && tight < 0.5 && !isClimb && sunR > -0.35) {
+        valleyDrop = sm(40, 560, cl) * sm(0.55, 0.94, relAlt) * Math.min(220, elevSpan * 0.38) * (1 - tight * 2);
       }
 
       let env = 0;
       if (nearKind === 2) {
-        env = sm(105, 290, cl) * 0.05 + sm(245, 920, cl) * 0.95;
+        if (sunLeftWall) env = sm(35, 185, cl) * 0.24 + sm(135, 580, cl) * 0.76;
+        else env = sm(105, 290, cl) * 0.05 + sm(245, 920, cl) * 0.95;
       } else if (nearKind === 1) {
-        const looseEnv = sm(12, 340, cl) * 0.055 + sm(315 + openPad, 990 + openPad, cl) * 0.945;
+        const wPad = Math.max(openPad, woodW);
+        const looseEnv = sm(12, 340 + woodW * 0.6, cl) * (woodW > 40 ? 0.045 : 0.055) + sm(315 + wPad, 990 + wPad, cl) * 0.945;
         const tightEnv = sm(8, 125, cl) * 0.28 + sm(68, 390, cl) * 0.72;
         env = looseEnv * (1 - tight) + tightEnv * tight;
       } else if (nearKind === 3) {
         env = 0.24 * sm(8, 115, cl) + 0.76 * sm(95, 580, cl);
       } else {
         const dropDamp = valleyDrop > 5 ? 0.35 : 1.0;
-        const looseEnv = (sm(14, 260 + openPad * 0.5, cl) * 0.095 + sm(225 + openPad, 880 + openPad, cl) * 0.905) * dropDamp;
+        const padEff = sunLeftWall ? 0 : Math.max(openPad, woodW);
+        const looseEnv = (sm(14, 240 + padEff * 0.5, cl) * (woodW > 40 ? 0.05 : 0.11) + sm(200 + padEff, 780 + padEff, cl) * 0.89) * dropDamp;
         const tightEnv = sm(8, 120, cl) * 0.32 + sm(65, 380, cl) * 0.68;
         env = looseEnv * (1 - tight) + tightEnv * tight;
       }
 
       let h = -valleyDrop;
       if (env > 0.001) {
-        const wx = x * 0.00044 + fbm3(x * 0.00028 + 4.1, z * 0.00028 - 2.3) * 0.68;
-        const wz = z * 0.00044 + fbm3(x * 0.00028 - 5.7, z * 0.00028 + 6.4) * 0.68;
+        const wx = x * 0.00046 + fbm3(x * 0.00030 + 4.1, z * 0.00030 - 2.3) * 0.72;
+        const wz = z * 0.00046 + fbm3(x * 0.00030 - 5.7, z * 0.00030 + 6.4) * 0.72;
         const r1 = ridged4(wx, wz);
-        const r2 = ridged4(wx * 2.1 + 9.3, wz * 2.1 - 4.8);
-        const saddle = 0.42 + 0.58 * (vnoiseFast(x * 0.00034 + 11.2, z * 0.00034 + 3.8) * 0.5 + 0.5);
-        h += (r1 * 430 + r2 * 145) * Math.max(0.28, saddle) * env;
-        // Close sculpted valley wall buttresses right outside halfW where tight > 0 (never inside halfW!)
+        const r2 = ridged4(wx * 2.15 + 9.3, wz * 2.15 - 4.8);
+        const r3 = ridged4(wx * 4.5 - 3.7, wz * 4.5 + 6.9);
+        const saddle = 0.38 + 0.62 * (vnoiseFast(x * 0.00038 + 11.2, z * 0.00038 + 3.8) * 0.5 + 0.5);
+        h += (Math.pow(r1, 1.24) * 440 + Math.pow(r2, 1.15) * 180 + r3 * 78) * Math.max(0.24, saddle) * env;
+        // Close sculpted alpine V-wall buttresses right outside halfW where tight > 0 (never inside halfW!)
         if (tight > 0.05 && cl > 10 && nearKind <= 1) {
-          const wallRise = sm(10, 195, cl) * tight;
-          const buttress = 0.55 + 0.45 * ridged4(x * 0.0019 + 2.3, z * 0.0019 - 3.7);
-          h += (150 + 180 * buttress) * wallRise;
+          const wallRise = Math.pow(sm(10, 185, cl), 1.12) * tight;
+          const b1 = ridged4(x * 0.0024 + 2.3, z * 0.0024 - 3.7);
+          const b2 = 1.0 - Math.abs(vnoiseFast(x * 0.0072 - 1.4, z * 0.0072 + 4.9));
+          const buttress = 0.42 + 0.58 * b1 * (0.72 + 0.38 * b2);
+          h += (120 + 235 * buttress) * wallRise;
         }
       }
       if (cl > 8 && nearKind !== 2 && nearKind !== 3 && valleyDrop < 15) {
-        const und = (fbm3(x * 0.0018 + 1.5, z * 0.0018 - 3.2) + 0.42) * 30;
+        const und = (fbm3(x * 0.0018 + 1.5, z * 0.0018 - 3.2) + 0.42) * 28;
         if (und > 0) h += und * sm(8, 175, cl) * (1 - 0.55 * env);
       }
 
@@ -644,7 +1121,7 @@ export async function bakeHeights(course, progress) {
     if ((j & 63) === 63) await maybeYield(0.11 + 0.12 * (j / CN));
   }
 
-  stampPeaks(macro, CN, cf.cell, farMassifs, cf, 140, 320, 62);
+  stampPeaks(macro, CN, cf.cell, farMassifs, cf, 140, 320, 15);
   await maybeYield(0.26);
 
   // Lift 512x512 macro to 1024x1024 meso (~8 ms)
@@ -662,11 +1139,10 @@ export async function bakeHeights(course, progress) {
     }
   }
 
-  stampPeaks(meso, MN, mCell, nearRidges, cf, 50, 210, 48);
+  stampPeaks(meso, MN, mCell, nearRidges, cf, 50, 210, 12);
   await maybeYield(0.36);
 
-  // 3c. Tunnel massif: sculpted mountain massif sitting cleanly ABOVE every tunnel segment,
-  // ramping back gradually from each portal so the portal cuts into a natural sloped alpine hillside (f0036!)
+  // 3c. Tunnel massif: sharp craggy alpine mountain sitting cleanly ABOVE every tunnel segment (zero smooth domes!)
   const f = course.frame();
   for (const seg of course.segments) {
     if (seg.kind !== 4) continue;
@@ -680,8 +1156,8 @@ export async function bakeHeights(course, progress) {
       const portalRamp = sm(72, 290, dEnd);
       const browRamp = sm(14, 110, dEnd);
       const arch = Math.sin(Math.min(1, Math.max(0, frac)) * Math.PI);
-      const ridgeH = (f.ceil - f.floor) * (0.42 + 0.65 * browRamp) + 12 + (155 + 195 * Math.pow(arch, 0.75)) * portalRamp;
-      const rad = 165 + 290 * Math.max(0.28, portalRamp * arch);
+      const ridgeH = (f.ceil - f.floor) * (0.42 + 0.65 * browRamp) + 12 + (175 + 215 * Math.pow(arch, 0.72)) * portalRamp;
+      const rad = 170 + 305 * Math.max(0.28, portalRamp * arch);
       const i0 = Math.max(0, Math.floor((f.pos.x - rad + HALF) / mCell));
       const i1 = Math.min(MN - 1, Math.ceil((f.pos.x + rad + HALF) / mCell));
       const j0 = Math.max(0, Math.floor((f.pos.z - rad + HALF) / mCell));
@@ -692,19 +1168,68 @@ export async function bakeHeights(course, progress) {
           const wx = -HALF + (i + 0.5) * mCell;
           const d = Math.hypot(wx - f.pos.x, wz - f.pos.z) / rad;
           if (d >= 1) continue;
-          const crag = 0.84 + 0.28 * (1 - Math.abs(vnoiseFast(wx * 0.0068, wz * 0.0068)));
-          const mh = f.floor + ridgeH * Math.pow(1 - d * d, 1.32) * crag;
-          meso[row + i] = smax(meso[row + i], mh, 38);
+          const crag = 0.70 + 0.44 * ridged4(wx * 0.0028 + 1.1, wz * 0.0028 - 2.4)
+            * (0.78 + 0.34 * (1 - Math.abs(vnoiseFast(wx * 0.009, wz * 0.009))));
+          const mh = f.floor + ridgeH * Math.pow(1 - d, 1.24) * crag;
+          meso[row + i] = smax(meso[row + i], mh, 14);
         }
       }
     }
   }
 
-  // 3d. Canyon Mountain Massif: the canyon cuts deep into a real alpine mountain along its ENTIRE length
-  // (reaches >= ceil(s) within ~40 m outside halfW and rises into broad natural mountain ridges behind it!)
+  // 3d. Canyon Mountain Massif + Jagged V-Shaped Approach Notch:
+  // Sharp serrated alpine ridges flanking the canyon approach (linear V-walls + jagged horn skyline, ZERO smooth domes!)
+  // and craggy mountain rims along the entire gorge.
   for (const seg of course.segments) {
     if (seg.kind !== 3) continue;
     const len = seg.s1 - seg.s0;
+    // 3d-1: Jagged V-shaped alpine approach notch (1200 m before canyon mouth) WITH a 60-150 m gentle (<30 deg) wooded bench on both sides!
+    const appSteps = 26;
+    for (let k = 0; k <= appSteps; k++) {
+      const frac = k / appSteps; // 0 = 1200 m before mouth, 1 = right at mouth
+      const s = seg.s0 - 1200 * (1 - frac);
+      course.at(course.wrap(s), f);
+      const appW = sm(0.0, 0.30, frac);
+      const dAhead = 1200 * (1 - frac);
+      // Leave a 175 m gentle wooded apron on both sides along s 15013..15936 (dAhead 260..1183), then close in at mouth!
+      const benchW = sm(105, 240, dAhead) * 175;
+      for (const side of [-1, 1]) {
+        // Place soaring jagged alpine spire teeth cleanly OUTSIDE the wooded bench so the notch still frames a dramatic V!
+        const crestOff = f.halfW + benchW + 255 + (1 - frac) * 120 + vnoiseFast(s * 0.0038 + side * 5.2, side * 2.1) * 55;
+        const cx = f.pos.x + f.right.x * side * crestOff;
+        const cz = f.pos.z + f.right.z * side * crestOff;
+        const rad = 290 + (1 - frac) * 75;
+        const toothMod = 0.72 + 0.52 * (1.0 - Math.abs(vnoiseFast(s * 0.0062 + side * 3.7, side * 7.1)));
+        const peakH = (320 + 215 * frac) * toothMod * appW;
+        const i0 = Math.max(0, Math.floor((cx - rad + HALF) / mCell));
+        const i1 = Math.min(MN - 1, Math.ceil((cx + rad + HALF) / mCell));
+        const j0 = Math.max(0, Math.floor((cz - rad + HALF) / mCell));
+        const j1 = Math.min(MN - 1, Math.ceil((cz + rad + HALF) / mCell));
+        const tx = f.tan.x, tz = f.tan.z, rx = f.right.x, rz = f.right.z;
+        const wallStart = 18 + benchW;
+        for (let j = j0; j <= j1; j++) {
+          const wz = -HALF + (j + 0.5) * mCell, row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN;
+          for (let i = i0; i <= i1; i++) {
+            const wx = -HALF + (i + 0.5) * mCell;
+            const cl = cf.clear[cRow + Math.min(CN - 1, i >> 1)];
+            if (cl < wallStart) continue;
+            const dx = wx - cx, dz = wz - cz;
+            const u = Math.abs(dx * tx + dz * tz) * 0.85;
+            const v = Math.abs(dx * rx + dz * rz) * 1.05;
+            // Steep faceted V-wall rising boldly above the wooded bench to a knife-edge jagged skyline!
+            const d = (Math.hypot(u, v) * 0.42 + Math.max(u * 0.72 + v * 0.68, v * 1.08 + u * 0.30) * 0.58) / rad;
+            if (d >= 1) continue;
+            const crag = 0.72 + 0.44 * ridged4(wx * 0.0036 + side * 2.1, wz * 0.0036 - 1.7);
+            const prof = Math.pow(1 - d, 1.16);
+            const vBlade = sm(wallStart, wallStart + 105, cl);
+            const mh = f.floor + peakH * prof * crag * vBlade;
+            meso[row + i] = smax(meso[row + i], mh, 12);
+          }
+        }
+      }
+    }
+
+    // 3d-2: Canyon rim massifs along the entire gorge (sharp faceted ridges, ZERO round domes!)
     const steps = Math.max(18, Math.ceil((len + 200) / 38));
     for (let k = 0; k <= steps; k++) {
       const s = seg.s0 - 100 + (k / steps) * (len + 200);
@@ -717,33 +1242,34 @@ export async function bakeHeights(course, progress) {
 
       for (const side of [-1, 1]) {
         const sNoise = vnoiseFast(s * 0.0028 + side * 7.3, side * 3.1);
-        const sRidge = 1.0 - Math.abs(vnoiseFast(s * 0.0055 - side * 4.2, s * 0.0019));
-        // Primary mountain massif rising organically behind the canyon rim (jagged alpine ridges, not rounded domes!)
+        const sRidge = 1.0 - Math.abs(vnoiseFast(s * 0.0068 - side * 4.2, s * 0.0021));
         const coreOff = f.halfW + mouthFlare + 225 + sNoise * 65;
         const cx = f.pos.x + f.right.x * side * coreOff;
         const cz = f.pos.z + f.right.z * side * coreOff;
-        const rad = 430 + sRidge * 140;
-        const mouthScale = 0.62 + 0.38 * sm(0, 320, dIn);
-        const peakLift = (canyonH * (1.02 + 0.38 * sRidge) + 55 + 115 * sRidge) * endFade * mouthScale;
+        const rad = 410 + sRidge * 135;
+        const mouthScale = 0.68 + 0.32 * sm(0, 300, dIn);
+        const peakLift = (canyonH * (1.06 + 0.44 * sRidge) + 65 + 140 * sRidge) * endFade * mouthScale;
 
         const i0 = Math.max(0, Math.floor((cx - rad + HALF) / mCell));
         const i1 = Math.min(MN - 1, Math.ceil((cx + rad + HALF) / mCell));
         const j0 = Math.max(0, Math.floor((cz - rad + HALF) / mCell));
         const j1 = Math.min(MN - 1, Math.ceil((cz + rad + HALF) / mCell));
+        const tx = f.tan.x, tz = f.tan.z, rx = f.right.x, rz = f.right.z;
         for (let j = j0; j <= j1; j++) {
           const wz = -HALF + (j + 0.5) * mCell, row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN;
           for (let i = i0; i <= i1; i++) {
             const wx = -HALF + (i + 0.5) * mCell;
             const cl = cf.clear[cRow + Math.min(CN - 1, i >> 1)];
             if (cl < 22) continue;
-            const d = Math.hypot(wx - cx, wz - cz) / rad;
+            const dx = wx - cx, dz = wz - cz;
+            const u = Math.abs(dx * tx + dz * tz), v = Math.abs(dx * rx + dz * rz);
+            const d = (Math.hypot(u, v) * 0.45 + Math.max(u * 0.72 + v * 0.65, v * 1.05 + u * 0.32) * 0.55) / rad;
             if (d >= 1) continue;
-            // Jagged ridged alpine silhouette instead of round dome
-            const arete = 0.66 + 0.48 * ridged4(wx * 0.0024 + side * 1.9, wz * 0.0024 - 1.3);
-            const prof = Math.pow(1 - d * d, 1.48);
+            const arete = 0.64 + 0.54 * ridged4(wx * 0.0030 + side * 1.9, wz * 0.0030 - 1.3);
+            const prof = Math.pow(1 - d, 1.32);
             const rimReach = sm(22, 66, cl);
             const mh = f.floor + peakLift * prof * arete * rimReach;
-            meso[row + i] = smax(meso[row + i], mh, 42);
+            meso[row + i] = smax(meso[row + i], mh, 14);
           }
         }
 
@@ -756,7 +1282,7 @@ export async function bakeHeights(course, progress) {
         const si1 = Math.min(MN - 1, Math.ceil((sx + sRad + HALF) / mCell));
         const sj0 = Math.max(0, Math.floor((sz - sRad + HALF) / mCell));
         const sj1 = Math.min(MN - 1, Math.ceil((sz + sRad + HALF) / mCell));
-        const shH = (canyonH * 1.06 + 18 + 26 * sRidge) * endFade;
+        const shH = (canyonH * 1.06 + 18 + 30 * sRidge) * endFade;
         for (let j = sj0; j <= sj1; j++) {
           const wz = -HALF + (j + 0.5) * mCell, row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN;
           for (let i = si0; i <= si1; i++) {
@@ -765,34 +1291,34 @@ export async function bakeHeights(course, progress) {
             if (cl < 20) continue;
             const d = Math.hypot(wx - sx, wz - sz) / sRad;
             if (d >= 1) continue;
-            const crag = 0.88 + 0.22 * (1 - Math.abs(vnoiseFast(wx * 0.007, wz * 0.007)));
-            const mh = f.floor + shH * Math.pow(1 - d * d, 1.15) * crag * sm(20, 58, cl);
-            meso[row + i] = smax(meso[row + i], mh, 28);
+            const crag = 0.84 + 0.28 * (1 - Math.abs(vnoiseFast(wx * 0.0085, wz * 0.0085)));
+            const mh = f.floor + shH * Math.pow(1 - d, 1.12) * crag * sm(20, 58, cl);
+            meso[row + i] = smax(meso[row + i], mh, 12);
           }
         }
       }
     }
   }
-  // 3d-b. Course landmarks: sculpt dedicated cliff walls (e.g. Station Climb right cliff) & grade village/road terraces
+  // 3d-b. Course landmarks: sculpt solid cliff backing massifs (e.g. Station Climb right cliff) tightly behind the
+  // broken layered cliff slabs AND cap giant background domes right behind the cliff so its hard jagged dark rock
+  // edge cuts cleanly against the open blue sky (matching video f0095..f0118, zero snow wall poking over the rim!).
   const landmarks = course.landmarks || [];
   for (let li = 0; li < landmarks.length; li++) {
     const lm = landmarks[li];
     if (lm.type === 'cliff' && lm.s0 !== undefined && lm.s1 !== undefined) {
       const len = course.delta(lm.s0, lm.s1);
       if (len <= 0) continue;
-      const steps = Math.max(8, Math.ceil(len / 45));
-      const side = lm.side || 1, off = lm.offset ?? 15, cH = lm.size?.[1] || 280, cW = lm.size?.[0] || 110;
-      for (let k = 0; k <= steps; k++) {
-        const frac = k / steps;
-        course.at(lm.s0 + frac * len, f);
-        const endT = sm(0.0, 0.14, frac) * sm(0.0, 0.14, 1 - frac);
-        // Broad asymmetric geological headlands & deep irregular snow recesses (zero periodic comb bumps!)
-        const massVar = 0.62 + 0.50 * (vnoiseFast(frac * 2.1 + 1.4, li * 2.7) * 0.5 + 0.5)
-          + 0.22 * vnoiseFast(frac * 4.3 - 3.1, li * 4.3 + 0.9);
-        const setVar = vnoiseFast(frac * 2.9 - 2.2, li * 1.9 + 5.1) * 58.0;
-        const cx = f.pos.x + f.right.x * side * (f.halfW + off + cW * 1.02 + setVar);
-        const cz = f.pos.z + f.right.z * side * (f.halfW + off + cW * 1.02 + setVar);
-        const rad = cW * (1.55 + 0.45 * (vnoiseFast(frac * 2.6 + 6.2, 1.3) * 0.5 + 0.5));
+      const side = lm.side || 1, off = lm.offset ?? 12, cH = lm.size?.[1] || 300, cW = lm.size?.[0] || 110;
+      const rxSign = side;
+
+      // 1) Open up the pre-cliff right flank (s0 - 860 .. s0 + 180) so f0093-f0098 see open sky + forward rocky prow + summit peak!
+      for (let sPre = -860; sPre <= 160; sPre += 48) {
+        course.at(course.wrap(lm.s0 + sPre), f);
+        const preW = sm(-860, -560, sPre) * sm(160, -40, sPre);
+        if (preW <= 0.01) continue;
+        const cx = f.pos.x + f.right.x * rxSign * (f.halfW + 220);
+        const cz = f.pos.z + f.right.z * rxSign * (f.halfW + 220);
+        const rad = 310;
         const i0 = Math.max(0, Math.floor((cx - rad + HALF) / mCell));
         const i1 = Math.min(MN - 1, Math.ceil((cx + rad + HALF) / mCell));
         const j0 = Math.max(0, Math.floor((cz - rad + HALF) / mCell));
@@ -800,34 +1326,168 @@ export async function bakeHeights(course, progress) {
         for (let j = j0; j <= j1; j++) {
           const wz = -HALF + (j + 0.5) * mCell, row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN;
           for (let i = i0; i <= i1; i++) {
+            const cl = cf.clear[cRow + Math.min(CN - 1, i >> 1)];
+            if (cl < 24) continue;
+            const wx = -HALF + (i + 0.5) * mCell;
+            const dd = Math.hypot(wx - cx, wz - cz) / rad;
+            if (dd >= 1) continue;
+            const cap = f.floor + 42 + cl * 0.28;
+            const w = sm(1.0, 0.22, dd) * preW;
+            const cur = meso[row + i];
+            if (cur > cap) meso[row + i] = cur - (cur - cap) * w;
+          }
+        }
+      }
+
+      // 2) Sculpt solid cliff backing massif matching terrain.js's jagged broken layered cliff silhouette & cap snow domes behind it!
+      const evalProfile = frac => {
+        const rampIn = sm(0.0, 0.14, frac);
+        const rampOut = sm(0.0, 0.03, 1.0 - frac);
+        // Lower forward rocky prow (u=0.05..0.28, f0095) -> massive towering hero cliff massif (u=0.36..0.97, f0105..f0118)!
+        const hero = sm(0.20, 0.44, frac) * 0.46 + 0.34;
+        const prow = 0.08 * Math.sin(frac * 15.2 - 0.7) + 0.05 * Math.cos(frac * 27.4 + 1.1);
+        const hFrac = Math.max(0.28, Math.min(0.88, (hero + prow) * rampIn * rampOut));
+        const faceSet = 46 - 26 * sm(0.18, 0.42, frac) + 8 * Math.sin(frac * 14.0 + 0.8);
+        return { h: cH * hFrac, faceSet };
+      };
+
+      const steps = Math.max(24, Math.ceil(len / 32));
+      for (let k = 0; k <= steps; k++) {
+        const frac = k / steps;
+        course.at(lm.s0 + frac * len, f);
+        const prof = evalProfile(frac);
+        const innerLat = f.halfW + off + prof.faceSet;
+        const cx = f.pos.x + f.right.x * rxSign * (innerLat + cW * 1.15);
+        const cz = f.pos.z + f.right.z * rxSign * (innerLat + cW * 1.15);
+        const rad = cW * 2.15;
+        const i0 = Math.max(0, Math.floor((cx - rad + HALF) / mCell));
+        const i1 = Math.min(MN - 1, Math.ceil((cx + rad + HALF) / mCell));
+        const j0 = Math.max(0, Math.floor((cz - rad + HALF) / mCell));
+        const j1 = Math.min(MN - 1, Math.ceil((cz + rad + HALF) / mCell));
+        const rx = f.right.x * rxSign, rz = f.right.z * rxSign, tx = f.tan.x, tz = f.tan.z;
+        for (let j = j0; j <= j1; j++) {
+          const wz = -HALF + (j + 0.5) * mCell, row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN;
+          for (let i = i0; i <= i1; i++) {
             const wx = -HALF + (i + 0.5) * mCell;
             const cl = cf.clear[cRow + Math.min(CN - 1, i >> 1)];
-            if (cl < off) continue;
-            const d = Math.hypot(wx - cx, wz - cz) / rad;
-            if (d >= 1) continue;
-            const crag = 0.82 + 0.30 * (1 - Math.abs(vnoiseFast(wx * 0.0075 + wz * 0.0025, wz * 0.0075 - wx * 0.0025)));
-            const mh = f.floor + cH * massVar * endT * Math.pow(1 - d * d, 0.95) * crag * sm(off, off + 65, cl);
-            meso[row + i] = smax(meso[row + i], mh, 32);
+            if (cl < off + 10) continue;
+            const dx = wx - f.pos.x, dz = wz - f.pos.z;
+            const uAlong = Math.abs(dx * tx + dz * tz);
+            if (uAlong > 76) continue;
+            const lat = dx * rx + dz * rz;
+            if (lat < innerLat - 12 || lat > innerLat + cW * 3.1) continue;
+            const alongW = 1.0 - sm(24, 76, uAlong);
+            // Solid backing wall rising steeply right behind the cliff slabs (4-14 m behind rock skin -> zero hollow gap!)
+            const backCap = f.floor + Math.max(12, prof.h - 18) * (1.0 - sm(innerLat + cW * 0.75, innerLat + cW * 2.8, lat) * 0.35);
+            if (lat <= innerLat + cW * 1.45) {
+              const frontRise = sm(innerLat - 8, innerLat + 18, lat);
+              const backFade = 1.0 - sm(innerLat + cW * 0.70, innerLat + cW * 1.45, lat);
+              const mh = f.floor + Math.max(10, prof.h - 18) * frontRise * backFade * alongW * sm(off + 4, off + 20, cl);
+              meso[row + i] = smax(meso[row + i], mh, 8);
+            }
+            // Cap tall background snow dome behind cliff so ZERO smooth white mountain rises above the dark jagged rock edge!
+            const capFade = (1.0 - sm(innerLat + cW * 1.9, innerLat + cW * 3.1, lat)) * alongW;
+            const cur = meso[row + i];
+            if (cur > backCap && capFade > 0.01) {
+              meso[row + i] = cur - (cur - backCap) * capFade;
+            }
           }
         }
       }
     }
   }
-  // 3d-c. Sun-corridor saddle relief (az = 80 deg, el = 18.6 deg):
-  // Lower distant sunward ridges that blanket open/forest/lake stretches in blue shade (e.g. lake, climbs, plateau),
-  // while keeping close canyon/tunnel walls, landmarks, and the forward/opposite mountain skylines towering & crisp!
+  // 3d-c. Course-driven Alpine Sun/Shade Ridge Framing + Selective Sun-Corridor Relief (az = 80 deg, el = 18.6 deg):
+  // 1) Cast crisp blue mountain shade over the lake's left side, the climb, the sweeper, and the canyon-exit ramp
+  //    via natural jagged alpine ridges sitting on their sunward flank (strictly outside the flight corridor!).
+  // 2) Keep the plateau, village finish, opening & saddle reliably sunlit via selective sun-corridor relief.
   {
     const sunAz = 80 * Math.PI / 180;
     const sunX = Math.sin(sunAz), sunZ = -Math.cos(sunAz);
+    const sunTan = Math.tan(18.6 * Math.PI / 180);
     const clearTan = Math.tan(16.2 * Math.PI / 180);
+    const canyonSegs = course.segments.filter(g => g.kind === 3);
+
+    // Helper: fast natural jagged pyramidal alpine ridge peak stamped into meso strictly outside clear >= minCl
+    const stampShadeRidge = (cx, cz, rad, baseFloor, peakH, minCl, fadeCl, ph) => {
+      if (Math.abs(cx) > HALF - 120 || Math.abs(cz) > HALF - 120) return;
+      const i0 = Math.max(0, Math.floor((cx - rad + HALF) / mCell));
+      const i1 = Math.min(MN - 1, Math.ceil((cx + rad + HALF) / mCell));
+      const j0 = Math.max(0, Math.floor((cz - rad + HALF) / mCell));
+      const j1 = Math.min(MN - 1, Math.ceil((cz + rad + HALF) / mCell));
+      const invR = 1 / rad;
+      for (let j = j0; j <= j1; j++) {
+        const wz = -HALF + (j + 0.5) * mCell, dz = wz - cz;
+        const row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN;
+        for (let i = i0; i <= i1; i++) {
+          const ck = cRow + Math.min(CN - 1, i >> 1);
+          const cl = cf.clear[ck];
+          if (cl < minCl) continue;
+          const wx = -HALF + (i + 0.5) * mCell, dx = wx - cx;
+          const d = Math.hypot(dx, dz) * invR;
+          if (d >= 1) continue;
+          const t = 1 - d;
+          const n1 = 1 - Math.abs(vnoiseFast(wx * 0.0042 + ph, wz * 0.0042 - ph));
+          const n2 = 1 - Math.abs(vnoiseFast(wx * 0.0095 - ph, wz * 0.0095 + ph));
+          const crag = 0.76 + 0.24 * n1 + 0.14 * n2;
+          const mh = baseFloor + peakH * t * (0.74 + 0.26 * t) * crag * sm(minCl, fadeCl, cl);
+          meso[row + i] = smax(meso[row + i], mh, 14);
+        }
+      }
+    };
+
+    // Part A: Natural jagged sunward ridges shading Lake left side, Climb, Sweeper & Canyon-Exit Ramp!
+    for (let s = 40; s < course.length; s += 165) {
+      course.at(s, f);
+      const sunSide = f.right.x * sunX + f.right.z * sunZ;
+
+      let dCanExit = 1e9, dCanAhead = 1e9;
+      for (let ci2 = 0; ci2 < canyonSegs.length; ci2++) {
+        const de = course.delta(canyonSegs[ci2].s1, s);
+        if (de >= -40 && de < dCanExit) dCanExit = de;
+        const da = course.delta(s, canyonSegs[ci2].s0);
+        if (da >= 0 && da < dCanAhead) dCanAhead = da;
+      }
+
+      if (f.kind === 2 && sunSide < -0.40) {
+        // Lake left side: close rugged mountain wall on the left shore casts crisp blue shade over left ~half of lake
+        // while keeping the right shore & far peaks sunlit!
+        const dRidge = f.halfW + 225;
+        const rx = f.pos.x + sunX * dRidge, rz = f.pos.z + sunZ * dRidge;
+        const needH = (dRidge - 40) * sunTan + 48;
+        stampShadeRidge(rx, rz, 320, f.floor, needH, 58, 155, s * 0.0017);
+      } else if (f.kind === 0 && f.tan.y > 0.015 && sunSide < -0.45) {
+        // Climb (Station Climb): broad alpine massif on the sunward left casts blue shade across the climb slope
+        const dRidge = f.halfW + 620;
+        const rx = f.pos.x + sunX * dRidge, rz = f.pos.z + sunZ * dRidge;
+        const needH = (dRidge + f.halfW * 0.45) * sunTan + 125;
+        stampShadeRidge(rx, rz, 540, f.floor, needH, 115, 270, s * 0.0013 + 1.4);
+      } else if ((f.kind === 1 || dCanAhead < 2400) && f.kind <= 1 && sunSide < -0.35 && dCanAhead < 2800) {
+        // Sweeper & forest approach into canyon: tall interior ridge shades the sweeper snow floor (stays well outside the wooded bench!)
+        const dRidge = f.halfW + 690;
+        const rx = f.pos.x + sunX * dRidge, rz = f.pos.z + sunZ * dRidge;
+        const needH = (dRidge + f.halfW * 0.45) * sunTan + 125;
+        stampShadeRidge(rx, rz, 560, f.floor, needH, 165, 320, s * 0.0015 + 2.7);
+      }
+    }
+
+    // Part B: Selective sun-corridor relief ONLY on right-sunlit plateau/village/saddle stretches
+    // (NEVER shaves down Lake, Climb, Sweeper, or Ramp!)
     for (let s = 20; s < course.length; s += 45) {
       course.at(s, f);
-      if (f.kind > 2) continue;
+      if (f.kind > 1) continue; // never shave lake/canyon/tunnel
       const gi = Math.round(course.wrap(s) / course.DS) % course.n;
       const sunSide = f.right.x * sunX + f.right.z * sunZ;
-      const tightSun = sunSide >= 0 ? tightR[gi] : tightL[gi];
+      if (sunSide < 0.52) continue; // keep all left-sunlit stretches (climb, bowl, sweeper) naturally shaded!
+      let dCanExit = 1e9;
+      for (let ci2 = 0; ci2 < canyonSegs.length; ci2++) {
+        const de = course.delta(canyonSegs[ci2].s1, s);
+        if (de >= -40 && de < dCanExit) dCanExit = de;
+      }
+      if (dCanExit < 1080) continue; // keep canyon-exit ramp shaded!
+      const tightSun = tightR[gi];
       if (tightSun > 0.55) continue;
-      const wSun = 1.0 - sm(0.20, 0.55, tightSun);
+      const wSun = (1.0 - sm(0.20, 0.55, tightSun)) * sm(0.52, 0.72, sunSide) * sm(1080, 1380, dCanExit);
+      if (wSun <= 0.01) continue;
 
       for (let d = 240; d <= 2450; d += 38) {
         const px = f.pos.x + sunX * d;
@@ -864,51 +1524,164 @@ export async function bakeHeights(course, progress) {
   }
   await maybeYield(0.42);
 
-  // 3e. Fast table-driven dendritic erosion couloirs + strata ledges + high crag breakup + 2 talus passes
-  const meso2 = new Float32Array(meso);
-  for (let j = 1; j < MN - 1; j++) {
-    const row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN, gRow = (j & 255) << 8;
-    for (let i = 1; i < MN - 1; i++) {
-      const k = row + i, h = meso[k];
-      const gx = (meso[k + 1] - meso[k - 1]) * (0.5 / mCell);
-      const gz = (meso[k + MN] - meso[k - MN]) * (0.5 / mCell);
-      const slope2 = gx * gx + gz * gz;
-      if (slope2 < 0.08) continue;
+  // 3e. Slope-following fall-line ridges & gullies (~200 m & ~80 m, strongest at crest lines) + stepped rock bands!
+  const { mesoUx, mesoUz, mesoSlW, mesoBandW } = applyAlpineErosion(meso, cf, mCell);
 
+  // 3e-b. Gentle wooded apron enforcement AFTER erosion on Valley Road right plain & Canyon approach benches (<30 deg for 60-320 m!)
+  // Guarantees dense fir forest can stand right beside the corridor before the far jagged mountains / V-notch walls rise!
+  for (let j = 0; j < MN; j++) {
+    const row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN;
+    const wz = -HALF + (j + 0.5) * mCell;
+    for (let i = 0; i < MN; i++) {
       const ck = cRow + Math.min(CN - 1, i >> 1);
+      const nearIdx = cf.idx[ck];
+      const wW = cf.signedSide[ck] > 0 ? woodedR[nearIdx] : woodedL[nearIdx];
+      if (wW < 15) continue;
       const cl = cf.clear[ck];
-      if (cl < 45) continue;
-      const slope = Math.sqrt(slope2);
+      if (cl <= 0 || cl > wW + 135) continue;
       const wx = -HALF + (i + 0.5) * mCell;
-      const wz = -HALF + (j + 0.5) * mCell;
-      // Patchy aperiodic couloirs with strong varied lean: broad unbroken rock faces alternate with deep branching chutes!
-      const leanShift = Math.round((h - cf.refFloor[ck]) * 0.14 * vnoiseFast(wx * 0.0009 + 3.1, wz * 0.0009 - 1.7));
-      const gi = (i + leanShift) & 255;
-      const gj = (j - (leanShift >> 1)) & 255;
-      const gully = GULLY_TILE[(gj << 8) | gi];
-      const gullyPatch = sm(-0.12, 0.52, vnoiseFast(wx * 0.00105 - 2.3, wz * 0.00105 + 4.7));
-      const gullyVar = gullyPatch * (0.65 + 0.85 * (vnoiseFast(wx * 0.0022 + 5.1, wz * 0.0022 - 1.4) * 0.5 + 0.5));
-      const strata = Math.sin(h * 0.072 + FINE_TILE[gRow | (i & 255)] * 2.9 + wx * 0.0025 - wz * 0.0018) * 1.8;
-      const steepMask = sm(0.28, 0.95, slope) * sm(45, 140, cl);
-      const elev = h - cf.refFloor[ck];
-      const highCrag = elev > 180 ? (1.0 - Math.abs(FINE_TILE[gRow | (i & 255)])) * 14.0 * sm(180, 420, elev) : 0;
-      meso2[k] = h - gully * gullyVar * 21.0 * steepMask + strata * sm(0.58, 1.35, slope) * sm(50, 140, cl) + highCrag;
+      // Gentle rolling wooded snow apron (~14-22 deg, strictly <35 deg across [0..wW]) rising smoothly into distant/V-notch walls!
+      const roll = vnoiseFast(wx * 0.0055 + 1.2, wz * 0.0055 - 2.3) * 3.8;
+      const maxGentle = cf.refFloor[ck] + cl * 0.25 + 4.0 + roll;
+      // Full gentle clamp across the entire [0..wW+12] wooded bench/plain, ramping smoothly into the soaring alpine walls beyond!
+      const blend = 1.0 - sm(wW + 12, wW + 135, cl);
+      const cur = meso[row + i];
+      if (cur > maxGentle) {
+        meso[row + i] = cur - (cur - maxGentle) * blend;
+      }
+      // Attenuate 30 m high-freq gullies inside the wooded apron so slopes stay clean & forestable (<30 deg)
+      mesoSlW[row + i] *= (1.0 - blend * 0.98);
+      mesoBandW[row + i] *= (1.0 - blend);
     }
   }
-
-  for (let p = 0; p < 2; p++) {
-    const src = p === 0 ? meso2 : meso, dst = p === 0 ? meso : meso2;
-    dst.set(src);
+  // Two light local smoothing passes strictly inside the wooded plain/benches so transition edges stay <32 deg!
+  for (let pass = 0; pass < 2; pass++) {
+    const mCopy = new Float32Array(meso);
     for (let j = 1; j < MN - 1; j++) {
-      const row = j * MN;
+      const row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN;
       for (let i = 1; i < MN - 1; i++) {
-        const k = row + i, h = src[k];
-        const avg = (src[k - 1] + src[k + 1] + src[k - MN] + src[k + MN]) * 0.25;
-        dst[k] = h + (avg - h) * (avg > h ? 0.44 : 0.07);
+        const ck = cRow + Math.min(CN - 1, i >> 1);
+        const nearIdx = cf.idx[ck];
+        const wW = cf.signedSide[ck] > 0 ? woodedR[nearIdx] : woodedL[nearIdx];
+        if (wW < 15) continue;
+        const cl = cf.clear[ck];
+        if (cl <= 6 || cl > wW + 58) continue;
+        const k = row + i;
+        const avg = (mCopy[k - 1] + mCopy[k + 1] + mCopy[k - MN] + mCopy[k + MN]) * 0.25;
+        const smW = (1.0 - sm(wW * 0.85, wW + 58, cl)) * 0.68;
+        meso[k] = mCopy[k] + (avg - mCopy[k]) * smW;
       }
     }
   }
-  const mesoFinal = meso2;
+
+  // 3f. Exact Sun-Ray Invariant Ramp Ridge Solver (post-erosion):
+  //     Along sun rays (p = -x*sunZ + z*sunX, a = x*sunX + z*sunZ), K = y - a*tan(18.6 deg) is invariant!
+  //     Across the Ramp, p decreases monotonically while K_snow(p) decreases gently (~20-24 deg slope), and
+  //     K_cam30(p) = K_snow(p) + 30 m everywhere. Setting the eastern ridge along p to K_snow(p) + 15 m
+  //     simultaneously guarantees:
+  //       1) Foreground snow on the Ramp sits in cool blue mountain shade (snowDh ~ +13..+16 m > 0), AND
+  //       2) The low winter sun shines cleanly unobstructed on the right from the camera (cam30Dh ~ -14 m < 0),
+  //       3) The Monolith Plateau beyond the Ramp stays 100% bright sunlit!
+  const rampSunZones = [];
+  {
+    const sunAz = 80 * Math.PI / 180;
+    const sunX = Math.sin(sunAz), sunZ = -Math.cos(sunAz);
+    const sunTan = Math.tan(18.6 * Math.PI / 180);
+    const canyonSegs = course.segments.filter(g => g.kind === 3);
+    for (const cg of canyonSegs) {
+      // Sample Ramp stations along [s1 - 60 .. s1 + 1140] and build monotonic p -> (K_snow, a_course) lookup
+      const stP = [], stK = [], stA = [], stD = [];
+      let pMin = 1e9, pMax = -1e9, aMinAll = 1e9;
+      for (let dEx = -60; dEx <= 1160; dEx += 20) {
+        const s = course.wrap(cg.s1 + dEx);
+        course.at(s, f);
+        if (dEx > 20 && f.kind > 1) continue;
+        const pC = -f.pos.x * sunZ + f.pos.z * sunX;
+        const aC =  f.pos.x * sunX + f.pos.z * sunZ;
+        const kSnow = f.floor - aC * sunTan;
+        stP.push(pC); stK.push(kSnow); stA.push(aC); stD.push(dEx);
+        if (pC < pMin) pMin = pC;
+        if (pC > pMax) pMax = pC;
+        if (aC < aMinAll) aMinAll = aC;
+      }
+      if (stP.length < 4) continue;
+      rampSunZones.push({ pMin: pMin - 240, pMax: pMax + 240, aMin: aMinAll + 160, sunX, sunZ });
+      // Sort ascending by p for O(log N) / linear bin interpolation
+      const order = Array.from({ length: stP.length }, (_, k) => k).sort((a, b) => stP[a] - stP[b]);
+      const pArr = order.map(k => stP[k]);
+      const kArr = order.map(k => stK[k]);
+      const aArr = order.map(k => stA[k]);
+      const dArr = order.map(k => stD[k]);
+      const nSt = pArr.length;
+
+      const evalRampP = p => {
+        if (p <= pArr[0]) return { k: kArr[0], a: aArr[0], dEx: dArr[0] };
+        if (p >= pArr[nSt - 1]) return { k: kArr[nSt - 1], a: aArr[nSt - 1], dEx: dArr[nSt - 1] };
+        let lo = 0, hi = nSt - 1;
+        while (hi - lo > 1) {
+          const mid = (lo + hi) >> 1;
+          if (pArr[mid] <= p) lo = mid; else hi = mid;
+        }
+        const t = (p - pArr[lo]) / Math.max(1e-4, pArr[hi] - pArr[lo]);
+        return {
+          k: kArr[lo] + (kArr[hi] - kArr[lo]) * t,
+          a: aArr[lo] + (aArr[hi] - aArr[lo]) * t,
+          dEx: dArr[lo] + (dArr[hi] - dArr[lo]) * t,
+        };
+      };
+
+      const pPadCap = 240;
+      for (let j = 0; j < MN; j++) {
+        const wz = -HALF + (j + 0.5) * mCell, row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN;
+        for (let i = 0; i < MN; i++) {
+          const wx = -HALF + (i + 0.5) * mCell;
+          const p = -wx * sunZ + wz * sunX;
+          if (p < pMin - pPadCap || p > pMax + pPadCap) continue;
+          const rp = evalRampP(p);
+          const a = wx * sunX + wz * sunZ;
+          const along = a - rp.a;
+          if (along < 190 || along > 3800) continue;
+
+          const ck = cRow + Math.min(CN - 1, i >> 1);
+          const cl = cf.clear[ck];
+          if (cl < 85 || cf.kind[cf.idx[ck]] === 3) continue;
+
+          // Fade cleanly outside Ramp's p span (keeps Monolith Plateau sunlit and neighboring peaks sharp!)
+          const pIn = sm(pMin - pPadCap, pMin + 25, p) * sm(pMax + pPadCap, pMax - 25, p);
+          if (pIn <= 0.005) continue;
+
+          // 1) Strict sun-corridor cap across the entire Ramp sun view (along = 210..3800 m):
+          //    keeps ALL mountains <= a*sunTan + K_snow(p) + 16.5 m -> ALWAYS >= 13.5 m below camera sun ray at up=30 m!
+          const ridgeBand = sm(360, 620, along) * sm(1340, 980, along);
+          const cragVar = vnoiseFast(wx * 0.0065 + 2.1, wz * 0.0065 - 1.7) * 2.2;
+          // Inside the shading ridge band, cap tightly at +16.8 m; beyond/before it, cap well below (-6 m) so distant peaks stay low under the sun!
+          const capOffset = ridgeBand > 0.05 ? (16.8 * ridgeBand - 6.0 * (1 - ridgeBand)) : (-6.0 - Math.max(0, along - 1200) * 0.006);
+          const capY = a * sunTan + rp.k + capOffset;
+          const cur = meso[row + i];
+          if (cur > capY) {
+            const wCap = pIn * sm(85, 145, cl) * sm(190, 290, along);
+            meso[row + i] = cur - (cur - capY) * wCap;
+            mesoSlW[row + i] *= (1.0 - wCap * 0.94);
+            mesoBandW[row + i] *= (1.0 - wCap);
+          }
+
+          // 2) Smooth natural low shading ridge at along ~ 650..1150 m: raises meso to a*sunTan + K_snow(p) + 15.0 m!
+          //    Casts crisp cool blue mountain shade across the Ramp snow while leaving the sun disc completely clear!
+          const shadeFade = sm(pMin - 15, pMin + 45, p) * sm(pMax + 55, pMax - 10, p) * sm(1110, 960, rp.dEx);
+          if (ridgeBand > 0.01 && shadeFade > 0.01 && cl >= 115) {
+            const wLift = ridgeBand * shadeFade * sm(115, 195, cl);
+            const hGoal = a * sunTan + rp.k + 15.0 + cragVar;
+            const hBase = cf.refFloor[ck];
+            const hLift = hBase + (hGoal - hBase) * wLift;
+            if (hLift > meso[row + i]) meso[row + i] = Math.min(hLift, a * sunTan + rp.k + 16.8);
+            mesoSlW[row + i] *= (1.0 - wLift * 0.94);
+            mesoBandW[row + i] *= (1.0 - wLift);
+          }
+        }
+      }
+    }
+  }
+  const mesoFinal = meso;
   await maybeYield(0.49);
 
   // ---- Stage 4: Fast Separable Bicubic Upsample 1024^2 -> 4096^2 (3 m) + Rolling Corridor Snow + Exact Safety ----
@@ -963,7 +1736,7 @@ export async function bakeHeights(course, progress) {
   }
 
   const tmpRows = [new Float32Array(N), new Float32Array(N), new Float32Array(N), new Float32Array(N)];
-  let cachedMy = -999;
+  const upState = { cachedMy: -999 };
 
   const hx0 = new Int32Array(N), hx1 = new Int32Array(N), hx2 = new Int32Array(N), hx3 = new Int32Array(N);
   for (let i = 0; i < N; i++) {
@@ -974,205 +1747,30 @@ export async function bakeHeights(course, progress) {
     hx3[i] = mx + 2 >= MN ? MN - 1 : mx + 2;
   }
 
-  const fillHRow = (my, buf) => {
-    const cy = my < 0 ? 0 : my >= MN ? MN - 1 : my;
-    const r = cy * MN;
-    for (let i = 0; i < N; i++) {
-      const s4 = (i & 3) << 2;
-      buf[i] = mesoFinal[r + hx0[i]] * rowW[s4]
-             + mesoFinal[r + hx1[i]] * rowW[s4 + 1]
-             + mesoFinal[r + hx2[i]] * rowW[s4 + 2]
-             + mesoFinal[r + hx3[i]] * rowW[s4 + 3];
-    }
-  };
-
   const cfClear = cf.clear, cfRefFloor = cf.refFloor, cfIdx = cf.idx, cfKind = cf.kind;
-  const cFloor = course.samples.floor;
-  const hasSlope = elevSpan > 25; // when the course climbs/descends, ALWAYS refine floor linearly along spline!
+  const hasSlope = elevSpan > 25;
 
-  for (let j = 0; j < N; j++) {
-    const my = Math.floor(j * 0.25 - 0.375);
-    if (my !== cachedMy) {
-      if (my === cachedMy + 1) {
-        const rec = tmpRows[0];
-        tmpRows[0] = tmpRows[1]; tmpRows[1] = tmpRows[2]; tmpRows[2] = tmpRows[3]; tmpRows[3] = rec;
-        fillHRow(my + 2, tmpRows[3]);
-      } else {
-        fillHRow(my - 1, tmpRows[0]);
-        fillHRow(my, tmpRows[1]);
-        fillHRow(my + 1, tmpRows[2]);
-        fillHRow(my + 2, tmpRows[3]);
-      }
-      cachedMy = my;
-    }
-    const sz4 = (j & 3) << 2;
-    const wz0 = rowW[sz4], wz1 = rowW[sz4 + 1], wz2 = rowW[sz4 + 2], wz3 = rowW[sz4 + 3];
-    const r0 = tmpRows[0], r1 = tmpRows[1], r2 = tmpRows[2], r3 = tmpRows[3];
-
-    const z = -HALF + (j + 0.5) * CELL;
-    const outRow = j * N;
-    const cRow = Math.min(CN - 1, j >> 3) * CN;
-    const fRow = (j & 255) << 8;
-    const sRow = ((j >> 2) & 255) << 8;
-
-    for (let i = 0; i < N; i++) {
-      let h = r0[i] * wz0 + r1[i] * wz1 + r2[i] * wz2 + r3[i] * wz3;
-      const ck = cRow + Math.min(CN - 1, i >> 3);
-      const cClear = cfClear[ck];
-
-      if (cClear > 110) {
-        const elev = h - cfRefFloor[ck];
-        h += FINE_TILE[fRow | (i & 255)] * (elev > 55 ? 3.8 : 1.4);
-      } else {
-        const nearIdx = cfIdx[ck];
-        const nearKind = cfKind[nearIdx];
-        if (!hasSlope && cClear < -32 && nearKind <= 2) {
-          if (nearKind === 2) {
-            h = cFloor[nearIdx] - 0.08;
-          } else {
-            const pin = flatPin[nearIdx];
-            const swell = FINE_TILE[sRow | ((i >> 2) & 255)] * 0.5 + 0.5;
-            h = cFloor[nearIdx] - 0.10 - swell * 1.8 * (1 - pin);
-          }
-        } else {
-          if (cClear > 20) {
-            const elev = h - cfRefFloor[ck];
-            const amp = cClear > 88 ? 1.0 : (cClear - 20) * (1 / 68);
-            h += FINE_TILE[fRow | (i & 255)] * (elev > 55 ? 3.4 : 1.2) * amp;
-          }
-          const x = -HALF + (i + 0.5) * CELL;
-          refineCourse(course, nearIdx, x, z, ref);
-          const lat = ref.absLat, hw = ref.halfW, fl = ref.floor, clH = ref.ceil, knd = ref.kind;
-
-          // Signed distance into nearest tunnel segment (> 0 inside tunnel, <= 0 outside portal mouth)
-          let dPortal = -999;
-          if (knd === 4 || flatPin[ref.i] > 0.85) {
-            for (let ti = 0; ti < tunnels.length; ti++) {
-              const tg = tunnels[ti];
-              const d0 = course.delta(tg.s0, ref.s);
-              const d1 = course.delta(ref.s, tg.s1);
-              if (d0 >= -18.0 && d1 >= -18.0) {
-                dPortal = Math.min(d0, d1);
-                break;
-              }
-            }
-          }
-
-          // Signed distance into nearest canyon segment (> 0 inside canyon, <= 0 outside canyon mouth/exit)
-          let dCanyon = -999;
-          if (knd === 3 || nearCanyon[ref.i]) {
-            for (let ci2 = 0; ci2 < canyons.length; ci2++) {
-              const cg = canyons[ci2];
-              const c0 = course.delta(cg.s0, ref.s);
-              const c1 = course.delta(ref.s, cg.s1);
-              if (c0 >= -220.0 && c1 >= -220.0) {
-                dCanyon = Math.min(c0, c1);
-                break;
-              }
-            }
-          }
-
-          if (knd === 4 || dPortal > -18.0) {
-            // Smooth heightfield ramp strictly tucked under the dedicated 3D tunnel mountain portal mesh (terrain.js):
-            // ZERO heightfield triangles inside the flared concrete mouth, ZERO stretched dark tongues on the snow!
-            const tunH = clH - fl;
-            if (dPortal <= 0.0) {
-              if (lat <= hw + 10.0) {
-                h = fl;
-              } else if (lat < hw + 92.0) {
-                const t = sm(hw + 10.0, hw + 92.0, lat);
-                const flankCap = fl + tunH * 0.72 * t + 26.0 * t;
-                h = fl * (1 - t) + Math.min(Math.max(fl + 3.0, h), flankCap + Math.max(0, h - flankCap) * 0.55) * t;
-              }
-            } else if (dPortal < 145.0) {
-              const rRamp = sm(6.0, 64.0, dPortal);
-              const uRamp = sm(50.0, 142.0, dPortal);
-              const latT = sm(hw + 16.0, hw + 102.0, lat);
-              const baseH = fl + (tunH + 6.0) * Math.max(rRamp, latT * 0.62) + 78.0 * uRamp;
-              const flankH = Math.max(baseH, fl + (tunH + 14.0) * latT + 22.0 * latT * sm(0.0, 58.0, dPortal));
-              const blend = Math.max(sm(70.0, 136.0, dPortal), sm(hw + 60.0, hw + 124.0, lat));
-              const target = baseH * (1 - latT * 0.5) + flankH * (latT * 0.5);
-              const mesoSafe = Math.max(clH + 10.0, h);
-              h = Math.max(fl, target * (1 - blend) + Math.max(target, mesoSafe) * blend);
-            } else {
-              h = Math.max(h, clH + 28.0 + 75.0 * sm(95, 220, dPortal));
-            }
-            // Discard heightfield strictly inside the tunnel bore & flared collar where the ramp rises through the arch
-            if (dPortal >= -12.0 && dPortal <= 64.0) {
-              const tHood = Math.max(0, Math.min(1, dPortal / 18.0));
-              const rOut = dPortal <= 0.0
-                ? hw + 8.5
-                : (hw * 1.78 + 4.5) * (1.0 - tHood) + (hw + 4.5) * tHood;
-              if (lat < rOut) {
-                const yTop = (clH - hw) + Math.sqrt(Math.max(0, rOut * rOut - lat * lat));
-                if (h > fl + 0.30 && h < yTop + 6.5) holeData[outRow + i] = 255;
-              }
-            }
-          } else if (knd === 2) {
-            const flatW = hw + 88;
-            if (lat <= flatW) h = fl - 0.08;
-            else if (lat < flatW + 85) {
-              const t = sm(flatW, flatW + 85, lat);
-              h = (fl - 0.08) * (1 - t) + Math.max(fl + 0.5, h) * t;
-            }
-          } else if (knd === 3 || dCanyon >= 0.0) {
-            // Precision join with WP4 canyon.js:
-            // At dCanyon=0 (mouth), mountain shoulder starts smoothly at hw+6..hw+42 so canyon.js's front cut edge
-            // embeds cleanly inside the mountain flanks (zero floating ice rectangle, zero exposed grey cheek!),
-            // then recedes smoothly to hw+14..hw+52 inside the gorge (zero dark rock slivers poking through ice!).
-            const innerFoot = hw + 6.0 + 8.0 * sm(0.0, 55.0, dCanyon);
-            const outerRim = innerFoot + 36.0 + 4.0 * sm(0.0, 80.0, dCanyon);
-            // Smooth bicubic height without FINE_TILE spikes inside the shoulder join so terrain never pokes jagged slivers!
-            const hSmooth = r0[i] * wz0 + r1[i] * wz1 + r2[i] * wz2 + r3[i] * wz3;
-            const hBase = lat < outerRim + 18.0 ? hSmooth : h;
-            if (lat <= innerFoot) {
-              h = fl;
-            } else if (lat <= outerRim) {
-              const rimH = Math.max(clH + 14.0, hBase);
-              h = fl + (rimH - fl) * sm(innerFoot, outerRim, lat);
-            } else if (lat < outerRim + 45.0) {
-              const rimTarget = Math.max(clH + 14.0, hBase);
-              const tOut = sm(outerRim, outerRim + 45.0, lat);
-              h = rimTarget * (1 - tOut) + Math.max(clH + 10.0, h) * tOut;
-            }
-          } else {
-            // Open (0) & Forest (1): natural rolling alpine corridor floor + seamless transition into canyon mouth shoulders!
-            const pin = flatPin[ref.i];
-            const damp = 1.0 - pin * 0.86;
-            const sw220 = vnoiseFast(x * 0.0046 + 1.3, z * 0.0046 - 2.7);
-            const dr105 = vnoiseFast(x * 0.0102 - 4.1, z * 0.0102 + 3.2);
-            const lip48 = (1.0 - Math.abs(vnoiseFast(x * 0.021 + 2.4, z * 0.021 - 5.1))) * 2.0 - 1.0;
-            let relief = (sw220 * 3.4 + dr105 * 2.8 + lip48 * 1.7) * damp;
-            const maxUp = 4.6 + 2.2 * sm(24, 65, lat);
-            if (relief > maxUp) relief = maxUp + (relief - maxUp) * 0.25;
-            const tightEdge = ref.lat > 0 ? tightR[ref.i] : tightL[ref.i];
-            // Approaching/leaving a canyon mouth (dCanyon in [-220, 0]): smoothly meet innerFoot (hw+6) & rampW (36 m)
-            // with smooth mountain flanks (zero FINE_TILE jagged slivers, zero abrupt discontinuity at can.s0!)
-            const canMouthT = dCanyon > -220.0 ? sm(-220.0, 0.0, dCanyon) : 0.0;
-            const footLat = hw + 2.5 + 3.5 * canMouthT;
-            const blendSpan = (62.0 - 38.0 * tightEdge) * (1 - canMouthT) + 36.0 * canMouthT;
-            const hSmooth = canMouthT > 0.05 ? (r0[i] * wz0 + r1[i] * wz1 + r2[i] * wz2 + r3[i] * wz3) : h;
-            const hWall = h * (1 - canMouthT) + Math.max(clH + 14.0, hSmooth) * canMouthT;
-            if (lat <= footLat) {
-              h = fl + relief * (1 - canMouthT * 0.92);
-            } else if (lat < footLat + blendSpan) {
-              const t = sm(footLat, footLat + blendSpan, lat);
-              const edgeH = fl + relief * (1 - canMouthT * 0.92);
-              h = edgeH * (1 - t) + hWall * t;
-            }
-          }
-        }
-      }
-
-      data[outRow + i] = h;
-    }
-
-    if ((j & 127) === 127) await maybeYield(0.49 + 0.41 * (j / N));
+  for (let j0 = 0; j0 < N; j0 += 128) {
+    upsample4096Chunk(
+      j0, Math.min(N, j0 + 128), course, cf, mesoFinal, mesoUx, mesoUz, mesoSlW, mesoBandW,
+      hx0, hx1, hx2, hx3, rowW, tmpRows, upState,
+      tunnels, canyons, flatPin, nearCanyon, tightL, tightR, hasSlope, data, holeData, ref
+    );
+    await maybeYield(0.49 + 0.41 * ((j0 + 128) / N));
   }
 
-  // ---- Stage 5: Stamp sharp near-line rocky outcrops at full 3 m resolution ----
+  // ---- Stage 5: Stamp sharp near-line rocky outcrops at full 3 m resolution (skip wooded aprons & Ramp sun lanes!) ----
   for (let o = 0; o < outcrops.length; o++) {
     const oc = outcrops[o], r = oc.r;
+    // Never stamp tall crag outcrops inside the Ramp's sun corridor (would poke up into the low winter sun!)
+    let inRampSun = false;
+    for (let zi = 0; zi < rampSunZones.length; zi++) {
+      const rz = rampSunZones[zi];
+      const op = -oc.x * rz.sunZ + oc.z * rz.sunX;
+      const oa =  oc.x * rz.sunX + oc.z * rz.sunZ;
+      if (op >= rz.pMin - r && op <= rz.pMax + r && oa >= rz.aMin - r) { inRampSun = true; break; }
+    }
+    if (inRampSun) continue;
     const i0 = Math.max(0, Math.floor((oc.x - r + HALF) / CELL));
     const i1 = Math.min(N - 1, Math.ceil((oc.x + r + HALF) / CELL));
     const j0 = Math.max(0, Math.floor((oc.z - r + HALF) / CELL));
@@ -1187,7 +1785,12 @@ export async function bakeHeights(course, progress) {
         const u = (dx * ax + dz * az) * 0.78, v = -dx * az + dz * ax;
         const d = Math.sqrt(u * u + v * v) / r;
         if (d >= 1) continue;
-        if (cfClear[cRow + Math.min(CN - 1, i >> 3)] < 26) continue;
+        const ck = cRow + Math.min(CN - 1, i >> 3);
+        const cl = cfClear[ck];
+        if (cl < 26) continue;
+        // Never stamp steep 45-deg rock outcrops inside wooded gentle plains/benches (<35 deg)!
+        const wW = cf.signedSide[ck] > 0 ? woodedR[cfIdx[ck]] : woodedL[cfIdx[ck]];
+        if (wW > 20 && cl < wW + 30) continue;
         const crag = 0.8 + 0.35 * (1 - Math.abs(vnoiseFast(wx * 0.045 + oc.phase, wz * 0.045)));
         data[row + i] += oc.h * Math.pow(1 - d * d, 1.3) * crag;
       }
@@ -1416,38 +2019,45 @@ export async function bakeHeights(course, progress) {
     return false;
   };
 
-  // Stage 5c: Low rocky ribs poking through the snow inside open/forest corridors (<= 3.8 m tall, never near gates/roads!)
+  // Stage 5c: Sharp wind-scoured dark rocky snow-ribs poking cleanly through the snow on open/forest stretches
+  // (steeper narrow crest exposes dark fractured rock seams through speed blur like video f0105; safe outside centerline & roads!)
   let ribSeed = 44129;
   const rbrnd = () => (ribSeed = (ribSeed * 16807) % 2147483647) / 2147483647;
-  for (let s = 45; s < course.length - 45; s += 55) {
+  for (let s = 35; s < course.length - 35; s += 38) {
     course.at(s, f);
     if (f.kind > 1) continue;
     const gi = Math.round(course.wrap(s) / course.DS) % course.n;
     if (flatPin[gi] > 0.35) continue;
-    if (rbrnd() > 0.62) continue;
+    if (rbrnd() > 0.76) continue;
     const side = rbrnd() < 0.5 ? -1 : 1;
-    const lat = side * (22 + rbrnd() * Math.max(20, f.halfW - 30));
+    const latAbs = 28 + rbrnd() * Math.max(26, f.halfW - 22);
+    const lat = side * latAbs;
     const rx = f.pos.x + f.right.x * lat;
     const rz = f.pos.z + f.right.z * lat;
     if (Math.abs(rx) > HALF - 60 || Math.abs(rz) > HALF - 60) continue;
     if (nearLandmark(rx, rz, 28)) continue;
-    const ribH = 2.0 + rbrnd() * 1.8; // strictly <= 3.8 m
-    const ribR = 9 + rbrnd() * 11;
-    const ang = rbrnd() * 3.14159;
-    const ax = Math.cos(ang), az = Math.sin(ang);
-    const i0 = Math.max(0, Math.floor((rx - ribR + HALF) / CELL));
-    const i1 = Math.min(N - 1, Math.ceil((rx + ribR + HALF) / CELL));
-    const j0 = Math.max(0, Math.floor((rz - ribR + HALF) / CELL));
-    const j1 = Math.min(N - 1, Math.ceil((rz + ribR + HALF) / CELL));
+    // Narrower steeper ridge (flank slope ~33-42 deg -> exposes genuine dark rock band in ALPINE_SHADE_GLSL!)
+    const outerBoost = sm(f.halfW * 0.72, f.halfW + 18, latAbs);
+    const ribH = 3.2 + rbrnd() * 1.6 + outerBoost * 2.2; // <= 4.8 m inside corridor, up to 7 m along outer flanks
+    const ribLen = 18 + rbrnd() * 24; // 18-42 m long rock seam large enough to read cleanly through speed blur!
+    const ribW = 6.5 + rbrnd() * 4.5;
+    const hdg = Math.atan2(f.tan.x, -f.tan.z) + (rbrnd() - 0.5) * 0.85;
+    const ax = Math.sin(hdg), az = -Math.cos(hdg);
+    const scanR = ribLen + 6;
+    const i0 = Math.max(0, Math.floor((rx - scanR + HALF) / CELL));
+    const i1 = Math.min(N - 1, Math.ceil((rx + scanR + HALF) / CELL));
+    const j0 = Math.max(0, Math.floor((rz - scanR + HALF) / CELL));
+    const j1 = Math.min(N - 1, Math.ceil((rz + scanR + HALF) / CELL));
     for (let j = j0; j <= j1; j++) {
       const wz = -HALF + (j + 0.5) * CELL, row = j * N;
       for (let i = i0; i <= i1; i++) {
         const wx = -HALF + (i + 0.5) * CELL;
         const dx = wx - rx, dz = wz - rz;
-        const u = (dx * ax + dz * az) * 0.52, v = (-dx * az + dz * ax) * 1.45;
-        const d = Math.hypot(u, v) / ribR;
-        if (d >= 1) continue;
-        const sharp = Math.pow(1 - d * d, 1.45) * (0.85 + 0.25 * (1 - Math.abs(vnoiseFast(wx * 0.08, wz * 0.08))));
+        const u = (dx * ax + dz * az) / ribLen;
+        const v = (-dx * az + dz * ax) / ribW;
+        const d2 = u * u + v * v;
+        if (d2 >= 1) continue;
+        const sharp = Math.pow(1 - Math.sqrt(d2), 1.15) * (0.86 + 0.26 * (1 - Math.abs(vnoiseFast(wx * 0.08, wz * 0.08))));
         data[row + i] += ribH * sharp;
       }
     }
@@ -1489,28 +2099,30 @@ export async function bakeHeights(course, progress) {
       boulders.push({ x: bx, y: minFoot + bh * 0.08, z: bz, r, h: bh, rot: brnd() * 6.283, big: big ? 1 : 0 });
     }
   }
-  // Stage 6b: Sparse snow-embedded angular rock outcrops in open/forest corridors (<= 3.8 m tall, natural alpine scatter)
-  for (let s = 35; s < course.length - 35; s += 44) {
+  // Stage 6b: Single dark angular rock outcrops & scatter across open/forest snow floors (large enough to show cleanly
+  // through speed blur on Climb, Sweeper & Canyon Approach, while staying low & safe under the flight line!)
+  for (let s = 30; s < course.length - 30; s += 26) {
     course.at(s, f);
     if (f.kind > 1) continue;
     const gi = Math.round(course.wrap(s) / course.DS) % course.n;
-    if (flatPin[gi] > 0.40) continue;
-    if (brnd() > 0.62) continue;
+    if (flatPin[gi] > 0.42) continue;
+    if (brnd() > 0.78) continue;
     const side = brnd() < 0.5 ? -1 : 1;
-    const cLat = side * (34 + brnd() * Math.max(18, f.halfW - 46));
-    const cx0 = f.pos.x + f.right.x * cLat;
-    const cz0 = f.pos.z + f.right.z * cLat;
+    const latAbs = 20 + brnd() * Math.max(24, f.halfW - 18);
+    const cx0 = f.pos.x + f.right.x * side * latAbs;
+    const cz0 = f.pos.z + f.right.z * side * latAbs;
     if (nearLandmark(cx0, cz0, 18)) continue;
     const nRocks = 1 + Math.floor(brnd() * 2);
     for (let k = 0; k < nRocks; k++) {
-      const bx = cx0 + (brnd() - 0.5) * 20;
-      const bz = cz0 + (brnd() - 0.5) * 20;
+      const bx = cx0 + (brnd() - 0.5) * 24;
+      const bz = cz0 + (brnd() - 0.5) * 24;
       if (Math.abs(bx) > HALF - 60 || Math.abs(bz) > HALF - 60) continue;
-      if (nearLandmark(bx, bz, 10)) continue;
+      if (nearLandmark(bx, bz, 12)) continue;
       const hc = heightAt(bx, bz);
-      const r = 2.8 + brnd() * 4.2;
-      const bh = Math.min(3.6, r * (0.42 + brnd() * 0.28)); // strictly <= 3.6 m tall!
-      boulders.push({ x: bx, y: hc - bh * 0.20, z: bz, r, h: bh, rot: brnd() * 6.283, big: 0 });
+      const isOuter = latAbs > f.halfW * 0.55;
+      const r = isOuter ? (4.6 + brnd() * 5.8) : (4.2 + brnd() * 4.4);
+      const bh = isOuter ? Math.min(4.8, r * (0.44 + brnd() * 0.26)) : Math.min(3.4, r * (0.36 + brnd() * 0.22));
+      boulders.push({ x: bx, y: hc - bh * 0.22, z: bz, r, h: bh, rot: brnd() * 6.283, big: 0 });
     }
   }
   await maybeYield(0.98);

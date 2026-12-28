@@ -209,7 +209,7 @@ export function createFx(ctx, jets) {
     SX[i * 3 + 2] = C.z + fz * d + R.z * Math.cos(ang) * rad + U.z * Math.sin(ang) * rad * .7;
     SL[i] = 1;
   }
-  const STREAKS = 1;                                  // the reference has none (its speed is motion blur): a faint trace only, 0 = off
+  const STREAKS = 0;                                  // the reference has none (its speed is motion blur): a faint trace only, 0 = off
   function drawStreaks() {
     const speed = camVel.length(), k = STREAKS * smooth(330, 600, speed); if (k <= 0) return;
     const fast = fastness(speed);
