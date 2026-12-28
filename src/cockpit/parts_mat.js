@@ -88,17 +88,17 @@ vec3 cabin(vec3 P,vec3 R){
 `;
 // Panoramic display + standby glass: emissive picture under coated glass, analytic cabin reflection, grease that lights up in sun and sky.
 export function screenMat(ctx, U, tex) {
-  const D = ctx.sys.displays, uD = { tPcd: { value: D?.pcd || null }, tSby: { value: D?.standby || null }, tGrease: { value: tex.prints }, uDisp: { value: .7 }, uTime: ctx.U.uTime };
+  const D = ctx.sys.displays, uD = { tPcd: { value: D?.pcd || null }, tSby: { value: D?.standby || null }, tGrease: { value: tex.prints }, uDisp: { value: .7 }, uPcdB: { value: 0 }, uTime: ctx.U.uTime };
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .1, metalness: 0 });
   m.onBeforeCompile = s => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nout vec2 vDU;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvDU=uv;');
-    s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `bool sb=vDU.x>1.5;vec2 q=vDU-vec2(sb?2.:0.,0.);vec2 e=min(q,1.-q);vec4 gr=texture(tGrease,sb?q*.21+vec2(.3,.4):q);vec3 pic=(sb?texture(tSby,q).rgb:texture(tPcd,q).rgb);
+    s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `bool sb=vDU.x>1.5;vec2 q=vDU-vec2(sb?2.:0.,0.);vec2 e=min(q,1.-q);vec4 gr=texture(tGrease,sb?q*.21+vec2(.3,.4):q);vec3 pic=(sb?texture(tSby,q).rgb:texture(tPcd,q,uPcdB).rgb);
       float vg=smoothstep(0.,sb?.03:.006,e.x)*smoothstep(0.,sb?.03:.012,e.y);diffuseColor.rgb=vec3(.0035,.004,.0045)+vec3(.036,.037,.036)*gr.r;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=clamp(.055+gr.r*.5,.05,.6);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor=0.;')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance=pic*uDisp*mix(.35,1.,vg)*(1.-gr.r*.25);')
       .replace('#include <aomap_fragment>', `{vec3 bN=normalize((vec4(normal,0.)*viewMatrix).xyz),Vb=(vec4(geometryViewDir,0.)*viewMatrix).xyz,Rb=reflect(-Vb,bN);float nv=clamp(dot(normal,geometryViewDir),0.,1.),F=.017+.983*pow(1.-nv,5.);
         vec3 tint=mix(vec3(.72,.86,1.18),vec3(1.1,.92,1.05),smoothstep(.95,.6,nv));reflectedLight.indirectSpecular=cabin(vObjP,Rb)*F*tint*1.15;reflectedLight.directSpecular*=.55;reflectedLight.indirectDiffuse*=.8;}`);
   };
-  const r = cockpitMat(ctx, m, { key: 'ck-scr', head: 'in vec2 vDU;uniform sampler2D tPcd,tSby,tGrease;uniform float uDisp;uniform vec3 uCamPos;uniform float uTime;\n' + ATMO_GLSL + CABIN, uniforms: { ...ctx.U, ...uD, uB2W: U.uB2W }, tail: SMOOTH_DATA });
+  const r = cockpitMat(ctx, m, { key: 'ck-scr', head: 'in vec2 vDU;uniform sampler2D tPcd,tSby,tGrease;uniform float uDisp,uPcdB;uniform vec3 uCamPos;uniform float uTime;\n' + ATMO_GLSL + CABIN, uniforms: { ...ctx.U, ...uD, uB2W: U.uB2W }, tail: SMOOTH_DATA });
   r.userData.u = uD; return r;
 }

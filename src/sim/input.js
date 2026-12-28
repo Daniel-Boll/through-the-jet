@@ -1,7 +1,7 @@
 // Owner: sim. Mouse (pointer lock, drag fallback), keyboard, gamepad and touch -> ctx.input, head look, ctx.actions.
 // create(ctx) -> { update(dt), look(yaw,pitch,speed), release(), capture(), onView(), recenter(), key(action) }
 //  ctx.input: {device:'mouse'|'pad'|'touch', touch, stick:{x,y}, pedals, ab, brake, gearCmd, throttleHeldDown, zoom, floor, locked, bot}
-//   touch (written by ui.js) = {stickX,stickY (+ = pull), throttle 0..1 (dragged to the very top = afterburner), lookX right +,lookY up +, -1..1 look rates, brake?, floor?}
+//   touch (written by ui.js) = {stickX,stickY (+ = pull), throttle 0..1 (dragged to the very top = afterburner), lookX right +,lookY up +, -1..1 look rates, brake?, floor?, roll? -1|1}
 //   bot = {x,y,yaw,throttle,ab,brake,up?,down?} overrides the player (used by tests)
 //   raw = {up,down} 0..1: the throttle controls as they are held right now (Shift / Z or B, triggers, touch slider at its top / bottom, touch.brake); 0 when not playing.
 //   mouseFly: set by a game mode to steer with the mouse whatever settings.mouseMode says (the setting itself is not touched).
@@ -52,7 +52,7 @@ export function create(ctx) {
     if (s === 'paused') { if (e.code === 'Escape' && !e.repeat && ctx.time - escT > .3) run('pause'); return; }
     I.device = 'mouse'; const a = press.get(e.code);
     if (HELD.has(e.code)) { keys.add(e.code); if (e.code !== 'ShiftLeft') e.preventDefault(); }
-    else if (I.mouseFly && (e.code === 'Space' || e.code === 'KeyC')) keys.add(e.code);
+    else if (I.mouseFly && (e.code === 'Space' || e.code === 'KeyX')) keys.add(e.code);
     if (!a) return; e.preventDefault(); if (e.repeat) return;
     if (a === 'afterburner') { if (I.ab > 0) I.ab = 0; else { ac.throttleCmd = 1; I.ab = 1; } } else run(a);
   });
@@ -104,11 +104,12 @@ export function create(ctx) {
   function controls(dt) {
     pollPad(dt); const on = playing() && !ctx.paused, T = I.touch, B = I.bot, inv = set.invertY ? -1 : 1;
     if (!on) { kx = ky = kr = mx = my = 0; I.stick.x = I.stick.y = I.pedals = 0; I.brake = 0; I.throttleHeldDown = false; I.raw.up = I.raw.down = I.raw.brake = I.raw.lookBack = 0; if (ctx.game.state !== 'menu' && ctx.game.state !== 'playing') I.ab = 0; return; }
-    kx = ramp(kx, has('KeyD', 'ArrowRight') - has('KeyA', 'ArrowLeft'), dt); ky = ramp(ky, has('KeyS', 'ArrowDown') - has('KeyW', 'ArrowUp'), dt); kr = ramp(kr, has('KeyE') - has('KeyQ'), dt);
+    kx = ramp(kx, has('KeyD', 'ArrowRight') - has('KeyA', 'ArrowLeft'), dt); ky = ramp(ky, has('KeyS', 'ArrowDown') - has('KeyW', 'ArrowUp'), dt); kr = I.mouseFly ? has('KeyE') - has('KeyQ') : ramp(kr, has('KeyE') - has('KeyQ'), dt);
     let x = expo(kx, 1.5) + expo(gp.x, 1.7), y = expo(ky, 1.35) + expo(gp.y, 1.6), yaw = kr + gp.yaw;
     if (mouseSteers()) { x += expo(mx, 1.3); y += expo(my, 1.3); const k = Math.exp(-dt * (I.mouseFly ? .9 : 2.4)); // Run: the aim point stays out through a long curve
       mx *= k; my *= k; }
     if (T) { x += expo(clamp(T.stickX || 0, -1, 1), 1.6); y += expo(clamp(T.stickY || 0, -1, 1), 1.5); }
+    if (T?.roll) { yaw += T.roll; if ((T.rollT = (T.rollT || 0) + dt) > .1) T.roll = T.rollT = 0; } // the ROLL button is a short press of the roll key
     y *= inv;
     // throttle: key and trigger move the lever; it rests at full dry power for a moment, then lights the burner
     let up = has('ShiftLeft', 'ShiftRight') + (gp.up > .08 ? gp.up : 0), dn = has('KeyZ') + (gp.down > .08 ? gp.down : 0);
@@ -119,7 +120,7 @@ export function create(ctx) {
     const lever = T && I.device === 'touch' && typeof T.throttle === 'number' ? T.throttle : .5;
     I.raw.up = Math.min(1, Math.max(up, lever > .985 ? 1 : 0)); I.raw.down = Math.min(1, Math.max(dn, has('KeyB'), T?.brake || lever < .02 ? 1 : 0));
     I.raw.brake = I.mouseFly ? Math.min(1, Math.max(I.raw.down, has('Space', 'ShiftLeft'), has('ShiftRight'), rmb ? 1 : 0)) : I.raw.down;
-    I.raw.lookBack = I.mouseFly && (keys.has('KeyC') || mmb || gp.r3) ? 1 : 0;
+    I.raw.lookBack = I.mouseFly && (keys.has('KeyX') || mmb || gp.r3) ? 1 : 0;
     if (B) { I.raw.up = B.up ?? B.ab ?? 0; I.raw.down = B.down ?? B.brake ?? 0; I.raw.brake = B.brake ?? B.down ?? 0; I.raw.lookBack = B.lookBack ? 1 : 0; }
     if (B) { x = B.x || 0; y = B.y || 0; yaw = B.yaw || 0; if (B.throttle !== undefined) ac.throttleCmd = B.throttle; if (B.ab !== undefined) I.ab = B.ab; I.brake = B.brake || 0; }
     I.stick.x = clamp(x, -1, 1); I.stick.y = clamp(y, -1, 1); I.pedals = clamp(yaw, -1, 1);
@@ -134,7 +135,8 @@ export function create(ctx) {
     floorT = appr(floorT, I.floor ? 1 : 0, dt * (I.floor ? 9 : 2.2)); // slow spring while the head swings down and back
     if (chase) { tgt.pitch = clamp(tgt.pitch, -78 * D, 62 * D); if (tgt.yaw > Math.PI) { tgt.yaw -= 2 * Math.PI; sy.x -= 2 * Math.PI; } else if (tgt.yaw < -Math.PI) { tgt.yaw += 2 * Math.PI; sy.x += 2 * Math.PI; }
       if (playing() && lookIdle > 1.6 && !script.on && !rmb) { const k = Math.exp(-dt * 1.7 * Math.min(1, (lookIdle - 1.6) * 1.5)); tgt.yaw *= k; tgt.pitch *= k; } }
-    else { tgt.yaw = clamp(tgt.yaw, -YMAX, YMAX); tgt.pitch = clamp(tgt.pitch, PMIN, PMAX); }
+    else { tgt.yaw = clamp(tgt.yaw, -YMAX, YMAX); tgt.pitch = clamp(tgt.pitch, PMIN, PMAX);
+      if (I.mouseFly && playing() && lookIdle > 1.2 && !script.on) { const k = Math.exp(-dt * 2.2 * Math.min(1, (lookIdle - 1.2) * 2)); tgt.yaw *= k; tgt.pitch *= k; } } // Run: eyes back on the course
     // helmet inertia: a light critically damped spring; heavier when the game moves the head
     const w = script.on ? script.w : floorT > 0 ? 8 : 30;
     spring(sy, I.floor ? 0 : tgt.yaw, w, dt); spring(sp, I.floor ? -76 * D : tgt.pitch, w, dt);

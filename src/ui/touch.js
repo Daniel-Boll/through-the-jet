@@ -22,7 +22,7 @@ export function create(ctx) {
 
   function makeButton(name, label) {
     const b = document.createElement('button'); b.type = 'button'; b.dataset.a = name; b.className = `touch-button ${name}`; b.textContent = label; root.append(b); buttons[name] = b;
-    b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); seen = true; b.classList.add('dn'); if (name === 'brake') touch.brake = true; else act(name); });
+    b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); seen = true; b.classList.add('dn'); if (name === 'brake') touch.brake = true; else if (name === 'roll') { touch.roll = touch.stickX < -.05 ? -1 : 1; touch.rollT = 0; } else act(name); });
     const up = e => { e.preventDefault(); if (name === 'brake') releaseBrake(); else b.classList.remove('dn'); };
     b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('pointerleave', up);
     return b;
@@ -33,7 +33,7 @@ export function create(ctx) {
     look = document.createElement('div'); look.className = 'touch-look'; look.setAttribute('aria-label', 'Look around'); lookRing = document.createElement('i'); look.append(lookRing); root.append(look);
     throttle = document.createElement('div'); throttle.className = 'touch-throttle'; throttle.tabIndex = 0; throttle.setAttribute('role', 'slider'); throttle.setAttribute('aria-label', 'Throttle'); const thTrack = document.createElement('i'); const thLabel = document.createElement('span'); thLabel.textContent = 'Throttle'; throttle.append(thTrack, thLabel); root.append(throttle);
     stick = document.createElement('div'); stick.className = 'touch-stick'; stick.setAttribute('role', 'application'); stick.setAttribute('aria-label', 'Flight stick'); knob = document.createElement('i'); stick.append(knob); root.append(stick);
-    makeButton('pause', 'Pause'); makeButton('view', 'View'); makeButton('das', 'DAS'); makeButton('flare', 'Flares'); makeButton('fire', 'Fire'); brake = makeButton('brake', 'Brake');
+    makeButton('pause', 'Pause'); makeButton('view', 'View'); makeButton('das', 'DAS'); makeButton('flare', 'Flares'); makeButton('fire', 'Fire'); brake = makeButton('brake', 'Brake'); makeButton('roll', 'Roll');
     const pointerStart = e => { seen = true; ctx.input.device = 'touch'; if (ctx.input.touch !== touch) ctx.input.touch = touch; };
     stick.addEventListener('pointerdown', e => { pointerStart(e); if (stickId !== null) return; stickId = e.pointerId; stickRect = stick.getBoundingClientRect(); try { stick.setPointerCapture(e.pointerId); } catch {} e.preventDefault(); });
     stick.addEventListener('pointermove', e => { if (e.pointerId !== stickId) return; const R = stickRect.width / 2 - 14; let x = (e.clientX - stickRect.left - stickRect.width / 2) / R, y = (e.clientY - stickRect.top - stickRect.height / 2) / R, l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } setXY(knob, x * R, y * R); touch.stickX = curve(x); touch.stickY = curve(y); });
@@ -53,9 +53,9 @@ export function create(ctx) {
     if (el) root = el; if (!root) return; build();
     const playing = ctx.game.state === 'playing', run = ctx.game.mode === 'run';
     root.hidden = !((seen || ctx.input.device === 'touch') && playing); root.style.pointerEvents = root.hidden ? 'none' : 'auto';
-    if (!root.dataset.clickBound) { root.dataset.clickBound = '1'; root.addEventListener('click', e => { if (e.detail !== 0) return; const b = e.target.closest('button'); if (!b || b.dataset.a === 'brake') return; act(b.dataset.a); }); }
-    if (!playing) { releaseStick(); releaseThrottle(); releaseLook(); releaseBrake(); }
-    if (run !== lastRun) { lastRun = run; throttle.hidden = run; for (const n of ['das', 'view', 'flare', 'fire']) buttons[n].hidden = run; brake.hidden = !run; }
+    if (!root.dataset.clickBound) { root.dataset.clickBound = '1'; root.addEventListener('click', e => { if (e.detail !== 0) return; const b = e.target.closest('button'); if (!b || b.dataset.a === 'brake' || b.dataset.a === 'roll') return; act(b.dataset.a); }); }
+    if (!playing) { releaseStick(); releaseThrottle(); releaseLook(); releaseBrake(); touch.roll = 0; }
+    if (run !== lastRun) { lastRun = run; throttle.hidden = run; for (const n of ['das', 'flare', 'fire']) buttons[n].hidden = run; brake.hidden = buttons.roll.hidden = !run; }
     if (playing) {
       if (ctx.weapons.flares !== lastFlares) { lastFlares = ctx.weapons.flares; buttons.flare.innerHTML = `Flares<br>${lastFlares}`; }
       if (ctx.weapons.aim9 !== lastAim) { lastAim = ctx.weapons.aim9; buttons.fire.innerHTML = `Fire<br>${lastAim} left`; }

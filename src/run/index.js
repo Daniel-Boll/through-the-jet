@@ -33,7 +33,7 @@ async function load(ctx, progress) {
   const player = makeJet(ctx, PLAYER), rivals = createRivals(ctx, course), fx = createFx(ctx, [ctx.ac, ...rivals.list]);
   const flight = createFlight(ctx, course, collider), camera = createCamera(ctx, course, collider);
   const race = createRace(ctx, { course, flight, rivals, records }), hud = createHud(ctx, race);
-  const { slots, test, view } = createSlots(ctx, { course, collider, heights, world, pieces, rivals, fx, flight, camera, race, hud });
+  const { slots, test, view, toggleView, setView, resume } = createSlots(ctx, { course, collider, heights, world, pieces, rivals, fx, flight, camera, race, hud });
   const group = new THREE.Group(); group.name = 'run'; group.add(world.group, pieces.group, player, rivals.group, fx.group);
 
   await step(.85, 'Compiling shaders');
@@ -43,11 +43,11 @@ async function load(ctx, progress) {
   const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); white.needsUpdate = true;
   return {
     slots, objects: [group],
-    actions: { restart() { race.restart(); camera.snap(); ctx.emit('viewcut'); }, pause(on) { race.pause(on); view(); } },
+    actions: { restart() { race.restart(); camera.snap(); ctx.emit('viewcut'); }, pause(on) { const was = ctx.game.state; race.pause(on); if (was === 'paused' && ctx.game.state === 'playing') resume(); view(); }, toggleView, setView },
     quality: { msaa: 2 }, env: world.env || { tod: 12, cloudCover: .25 }, camera: { near: 1.5, far: 60000 }, exposure: { ...EXPOSURE, ...world.exposure },
     start(opts) {
       ctx.ownWorld = player; ctx.U.uCloudShadowTex.value = white; ctx.input.mouseFly = true;
-      fx.reset(); test.follow(false); race.start(opts); ctx.game.course = outline(); camera.snap(); if (window.__sim) window.__sim.run = test;
+      fx.reset(); test.follow(false); race.start(opts); ctx.game.course = outline(); ctx.game.race = race; camera.snap(); if (window.__sim) window.__sim.run = test;
     },
     stop() { test.follow(false); ctx.input.mouseFly = false; ctx.sys.input?.release?.(); if (window.__sim) delete window.__sim.run; },
   };
@@ -65,7 +65,7 @@ let line = null; // the course from above, [x, z] every hundred metres or so: fo
 const outline = () => { if (!line) { const { samples, n } = createCourse(1), step = Math.max(1, Math.round(n / 240)); line = []; for (let i = 0; i < n; i += step) line.push([samples.pos[i * 3], samples.pos[i * 3 + 2]]); line.push(line[0].slice()); } return line; };
 const controls = [
   ['Steer', ['Mouse', 'A', 'D'], 'Left stick', 'Left thumb'], ['Dive / climb', ['Mouse', 'W', 'S'], 'Left stick', 'Left thumb'], ['Brake (hold)', ['Space', 'Right mouse'], 'LT', 'BRAKE'],
-  ['Roll', ['Q', 'E'], 'LB / RB', ''], ['Look back (hold)', ['C'], 'Right stick click', ''], ['Skip the run-up', ['Space'], 'A', 'Tap'], ['Restart', ['R'], 'Hold Back', ''], ['Pause', ['Esc'], 'Start', 'PAUSE'],
+  ['Barrel roll (tap)', ['Q', 'E'], 'LB / RB', 'ROLL'], ['Roll freely (hold)', ['Q', 'E'], 'LB / RB', ''], ['Cockpit / outside', ['C'], 'Y', 'VIEW'], ['Look back (hold)', ['X'], 'Right stick click', ''], ['Skip the run-up', ['Space'], 'A', 'Tap'], ['Restart', ['R'], 'Hold Back', ''], ['Pause', ['Esc'], 'Start', 'PAUSE'],
 ].map(([label, keys, pad, touch]) => ({ label, keys, pad, touch, group: 'Run' }));
 
 export const runMode = { id: 'run', label: 'Run', blurb: 'Race low over the snow', outline, controls, best: () => records.best()?.time ?? null, load };

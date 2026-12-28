@@ -30,11 +30,23 @@ const MAX_LEAD_X = 13.5 * D;      // horizontal aim lead ahead of flight path
 const MAX_LEAD_Y = 12.0 * D;      // vertical aim lead ahead of flight path
 const MAX_PITCH = 38.0 * D;       // >= 30 deg climb/dive authority (38 deg)
 const PITCH_LIMIT = 58.0 * D;     // hard pitch clamp so velocity never hits vertical gimbal singularity
-const MAX_TURN_RATE = 39.0 * D;   // rad/s burst turn cap (39 deg/s for hairpin & curved tunnel)
-const MAX_LAT_G = 335.0;          // m/s^2 (~34 g arcade lateral limit; G-tapers wide turns above 950 kt)
+const MAX_TURN_RATE = 50.0 * D;   // rad/s turn cap; the brake tightens it further (BRAKE_TURN)
+const BRAKE_TURN = 0.25;          // extra turn rate with the brake held
+const STEER_GAIN = 5.2;           // 1/s aim lead -> turn rate: the cap is reached near full stick, not halfway
+const TAU_TURN = 0.03;            // s the turn builds up and eases out
+const BANK_W = 11;                // rad/s critically damped bank spring (~0.4 s to settle)
+const BARREL_RATE = 430 * D;      // rad/s peak of a barrel roll (~1.1 s for the whole roll)
+const BARREL_R = 4.5;             // m radius of its corkscrew
+const HELP_AHEAD = 0.5;           // s ahead that the steering help looks
+const HELP_LOW = 18;              // m over the floor it settles at when lower
+const HELP_GAIN = 1.0, HELP_X = 0.5, HELP_Y = 0.9; // its strength: half of the bends, nearly all of the ground
+const EASE = 0.6, EASE_FROM = 1.1; // how hard the throttle eases off for a bend, and from how much over its pace
+const TAP = 0.22;                 // s a shorter press of roll is a barrel roll, a longer one rolls by hand
+const MAX_LAT_G = 440.0;          // m/s^2 arcade lateral limit: 42 deg/s left at 600 m/s
 const MAX_ROLL_RATE = 340.0 * D;  // rad/s peak roll rate (feel.md: 300..375 deg/s)
 const AUTO_BANK_MAX = 78.0 * D;   // instructor auto-bank cap (dorsal silhouette visible in hard turns; manual Q/E goes full 360)
-const TAU_ROLL = 0.028;           // s roll-rate servo (~0.07 s ramp/stop, overdamped zero overshoot)
+const ROLL_ACC = 5400 * D;         // rad/s2 the roll starts and stops no harder than this
+const TAU_ROLL = 0.045;           // s roll-rate servo of the manual roll
 const TAU_VEL = 0.10;             // s velocity-to-nose align -> ~3.5 deg peak AoA at 35 deg/s
 const NEG_G_RATIO = 0.55;         // negative-G pushover vs positive-G pull (rewards inverted cresting)
 const YAW_RATIO = 0.72;           // lateral authority while wings roll into bank
@@ -75,6 +87,8 @@ export function createFlight(ctx, course, collider) {
     bank: 0,
     turnRate: 0,
     assist: 0.5,
+    rolling: 0,                       // 1 during a barrel roll
+    swing: new THREE.Vector3(),       // m, how far its corkscrew has carried the jet: the camera stays on the line
   };
 
   // Preallocated simulation state (CG position, orientation, unit velocity, unit aim)
@@ -108,6 +122,8 @@ export function createFlight(ctx, course, collider) {
   let acc = 0, dead = 0, scrapeT = 0, scrapeSide = 0;
   let lastSx = 0, lastSy = 0, lastRollIn = 0;
   let bodyPitchRate = 0, bodyYawRate = 0;
+  let pressT = 0, pressDir = 0, rolled = 0, barrelTo = 0, barrelDir = 0, corkX = 0, corkY = 0, corkFrom = 0, ease = 0;
+  const omS = new THREE.Vector3(), swing = new THREE.Vector3(), swing0 = new THREE.Vector3();
 
   function forget() {
     centre.i = -1; centre.moved = false;
@@ -140,6 +156,8 @@ export function createFlight(ctx, course, collider) {
     Q.setFromRotationMatrix(m4);
   }
 
+  const frameAt = s => { course.at(s, frame); return frame; };
+
   function eyeFromCG(cgPos, quat, dst) {
     cgW.copy(CG).applyQuaternion(quat);
     return dst.copy(cgPos).sub(cgW);
@@ -167,6 +185,7 @@ export function createFlight(ctx, course, collider) {
     acc = 0; dead = 0; scrapeT = 0; scrapeSide = 0;
     lastSx = lastSy = lastRollIn = 0;
     bodyPitchRate = bodyYawRate = 0;
+    pressT = pressDir = rolled = barrelTo = barrelDir = corkX = corkY = ease = 0; state.rolling = 0; omS.set(0, 0, 0); swing.set(0, 0, 0); swing0.set(0, 0, 0);
 
     buildAttitude();
     cgW.copy(CG).applyQuaternion(Q);
@@ -202,7 +221,7 @@ export function createFlight(ctx, course, collider) {
   }
 
   function step(h) {
-    P0.copy(P); Q0.copy(Q); V0.copy(V); Vdir0.copy(Vdir); aimDir0.copy(aimDir); speed0 = speed;
+    P0.copy(P); Q0.copy(Q); V0.copy(V); Vdir0.copy(Vdir); aimDir0.copy(aimDir); speed0 = speed; swing0.copy(swing);
 
     if (dead > 0) {
       dead -= h;
@@ -246,7 +265,16 @@ export function createFlight(ctx, course, collider) {
     let targetLeadY;
 
     if (flying) {
-      const gamTarget = sy * MAX_PITCH;
+      // Help that knows the course: hands off, the jet keeps its height over the ground and takes part of each bend.
+      // Steering takes over: the help fades with the stick, and never holds the jet back from where the player points it.
+      const help = Math.min(1, 2 * clamp(state.assist, 0, 1)), far = speed * HELP_AHEAD;
+      const upNow = clamp(eyeP.y - frameAt(state.s).floor, HELP_LOW, Math.max(HELP_LOW, (frame.ceil - frame.floor) * 0.55));
+      course.at(state.s + far, frame);
+      const latTo = clamp(state.lat, -0.55 * frame.halfW, 0.55 * frame.halfW), tx = frame.pos.x + frame.right.x * latTo - eyeP.x, tz = frame.pos.z + frame.right.z * latTo - eyeP.z;
+      const toX = clamp(wrapA(Math.atan2(tx, -tz) - hdgV) * HELP_GAIN, -MAX_LEAD_X, MAX_LEAD_X);
+      targetLeadX += toX * help * HELP_X * (toX * sx < 0 ? 1 - Math.min(1, Math.abs(sx) * 1.5) : 1 - 0.5 * Math.abs(sx));
+      const gamTo = clamp(Math.atan2(frame.floor + upNow - eyeP.y, Math.hypot(tx, tz)), -MAX_PITCH, MAX_PITCH);
+      const gamTarget = clamp(sy * MAX_PITCH + gamTo * help * HELP_Y * (1 - 0.6 * Math.abs(sy)), -PITCH_LIMIT, PITCH_LIMIT);
       targetLeadY = clamp(gamTarget - gamV, -MAX_LEAD_Y, MAX_LEAD_Y);
 
       const assist = clamp(state.assist, 0, 1);
@@ -283,7 +311,7 @@ export function createFlight(ctx, course, collider) {
     targetLeadX = clamp(targetLeadX, -MAX_LEAD_X, MAX_LEAD_X);
     targetLeadY = clamp(targetLeadY, -MAX_LEAD_Y, MAX_LEAD_Y);
 
-    const kAim = 1 - Math.exp(-h / 0.042);
+    const kAim = 1 - Math.exp(-h / 0.05);
     aimLeadX += (targetLeadX - aimLeadX) * kAim;
     aimLeadY += (targetLeadY - aimLeadY) * kAim;
 
@@ -307,16 +335,17 @@ export function createFlight(ctx, course, collider) {
       const uComp = errV.dot(bU);
       const rComp = errV.dot(bR);
       const uAuth = uComp >= 0 ? 1.0 : NEG_G_RATIO;
-      const gFactor = Math.sqrt(uComp * uComp * uAuth * uAuth + rComp * rComp * YAW_RATIO * YAW_RATIO);
-      const maxOmegaPos = Math.min(MAX_TURN_RATE, MAX_LAT_G / Math.max(speed, 200));
-      const omegaCmd = Math.min(maxOmegaPos * gFactor, errAng * 5.2);
-      const dAng = Math.min(errAng, omegaCmd * h);
-      rotAxis.crossVectors(Vdir, aimDir);
-      if (rotAxis.lengthSq() > 1e-10) {
-        rotAxis.normalize();
-        qRot.setFromAxisAngle(rotAxis, dAng);
-        Vdir.applyQuaternion(qRot).normalize();
-      }
+      const gFactor = barrelDir ? 1 : Math.sqrt(uComp * uComp * uAuth * uAuth + rComp * rComp * YAW_RATIO * YAW_RATIO); // steering stays whole through a barrel roll
+      const maxOmegaPos = Math.min(MAX_TURN_RATE, MAX_LAT_G / Math.max(speed, 200)) * (1 + BRAKE_TURN * brakeS);
+      const omegaCmd = Math.min(maxOmegaPos * gFactor, errAng * STEER_GAIN);
+      rotAxis.crossVectors(Vdir, aimDir).normalize().multiplyScalar(omegaCmd);
+    } else rotAxis.set(0, 0, 0);
+    omS.lerp(rotAxis, 1 - Math.exp(-h / TAU_TURN));
+    const omAbs = omS.length();
+    if (omAbs > 1e-6) {
+      rotAxis.copy(omS).divideScalar(omAbs);
+      qRot.setFromAxisAngle(rotAxis, omAbs * h);
+      Vdir.applyQuaternion(qRot).normalize();
     }
 
     // Hard pitch clamp so velocity never goes straight vertical
@@ -338,7 +367,16 @@ export function createFlight(ctx, course, collider) {
     const dragFrac = Math.pow(vRatio, DRAG_EXP);
     const aThrustNet = A_THRUST * (1 - dragFrac) - CLIMB_LAPSE * Math.max(0, sinGam);
     const aBrakeNet = -A_BRAKE - 0.12 * A_THRUST * Math.max(0, dragFrac - 0.5);
-    const aProp = aThrustNet + (aBrakeNet - aThrustNet) * brakeS;
+    // The throttle eases off by itself ahead of a bend taken much too fast; the brake still slows harder and turns tighter
+    let easeTo = 0;
+    const pace = course.samples?.speed;
+    if (flying && pace) {
+      let v = 1e9;
+      for (let d = 60; d <= 420; d += 60) v = Math.min(v, pace[((course.wrap(state.s + d) / course.DS) | 0) % course.n]);
+      easeTo = EASE * Math.min(1, 2 * clamp(state.assist, 0, 1)) * clamp((speed / v - EASE_FROM) / 0.16, 0, 1);
+    }
+    ease += (easeTo - ease) * (1 - Math.exp(-h / 0.15));
+    const aProp = aThrustNet + (aBrakeNet - aThrustNet) * Math.max(brakeS, ease);
     const aGrav = -G_EFF * sinGam;
     const turnLoad = clamp(turnMag / MAX_TURN_RATE, 0, 1.0);
     const aTurn = -TURN_DRAG * turnLoad * turnLoad;
@@ -347,34 +385,51 @@ export function createFlight(ctx, course, collider) {
     speed = clamp(speed + longAccel * h, VMIN, V_DIVE_CAP);
     state.accel = longAccel;
 
-    // 5. Roll dynamics (340 deg/s peak, ~0.07 s crisp stop, zero overshoot, manual override + hold)
-    let targetRollRate;
-    if (Math.abs(rollIn) > 0.05) {
-      targetRollRate = rollIn * MAX_ROLL_RATE;
-      manualHold = 1.8;
-    } else if (manualHold > 0) {
-      const inverted = Math.abs(bank) > 105 * D;
-      if (inverted && sy < -0.2) {
-        // Stay inverted while actively pulling down over a crest
-        manualHold = Math.max(manualHold, 0.35);
-      } else if (!inverted && Math.abs(sx) > 0.55) {
-        // Strong aim turn while upright hands back smoothly to auto-bank
+    // 5. Roll: a tap is a whole barrel roll, a hold rolls by hand, otherwise the wings follow the aim point
+    const pressing = Math.abs(rollIn) > 0.05;
+    if (pressing) {
+      if (!pressDir) pressT = 0;
+      pressDir = Math.sign(rollIn); pressT += h;
+      if (pressT > TAP && barrelDir) { barrelDir = 0; }
+    } else if (pressDir) {
+      if (pressT <= TAP) { // once round from here, back to where the wings want to be
         manualHold = 0;
-      } else {
-        manualHold = Math.max(0, manualHold - h);
+        const from = barrelDir === pressDir ? barrelTo : 2 * Math.PI * Math.round(rolled / (2 * Math.PI));
+        barrelTo = from + pressDir * 2 * Math.PI;
+        if (barrelDir !== pressDir) { corkX = corkY = 0; corkFrom = rolled; }
+        barrelDir = pressDir;
       }
-      targetRollRate = 0;
+      pressDir = 0;
     }
-
-    if (Math.abs(rollIn) <= 0.05 && manualHold <= 0) {
-      // Instructor auto-bank toward leading aim point, smoothly leveling when centered
-      const targetBank = clamp(Math.atan(aimLeadX * 9.5) * 1.12, -AUTO_BANK_MAX, AUTO_BANK_MAX);
-      const dBank = wrapA(targetBank - bank);
-      targetRollRate = clamp(dBank * 8.5, -MAX_ROLL_RATE, MAX_ROLL_RATE);
+    const wings = clamp(Math.atan(aimLeadX * 9.5) * 1.12, -AUTO_BANK_MAX, AUTO_BANK_MAX);
+    if (pressing && !barrelDir) {
+      rollRate += (rollIn * MAX_ROLL_RATE - rollRate) * (1 - Math.exp(-h / TAU_ROLL));
+      manualHold = pressT > TAP ? 1.8 : 0;
+    } else if (manualHold > 0 && !barrelDir) {
+      const inverted = Math.abs(bank) > 105 * D;
+      if (inverted && sy < -0.2) manualHold = Math.max(manualHold, 0.35); // stays inverted while pulling down over a crest
+      else if (!inverted && Math.abs(sx) > 0.55) manualHold = 0; // a strong turn hands back to the auto-bank
+      else manualHold = Math.max(0, manualHold - h);
+      rollRate += (0 - rollRate) * (1 - Math.exp(-h / TAU_ROLL));
+    } else {
+      const to = barrelDir ? barrelTo + wings - rolled : wrapA(wings - bank), top = barrelDir ? BARREL_RATE : MAX_ROLL_RATE;
+      const kick = clamp(BANK_W * BANK_W * to - 2 * BANK_W * rollRate, -ROLL_ACC, ROLL_ACC);
+      rollRate = clamp(rollRate + kick * h, -top, top);
+      if (barrelDir && Math.abs(to) < 0.12) barrelDir = 0;
     }
-
-    rollRate += (targetRollRate - rollRate) * (1 - Math.exp(-h / TAU_ROLL));
+    rolled += rollRate * h;
     bank = wrapA(bank + rollRate * h);
+    // the corkscrew: over the top and back onto the line. It starts and ends at rest.
+    let cx = 0, cy = 0;
+    if (barrelDir) {
+      const p = clamp((rolled - corkFrom) / (barrelTo - corkFrom), 0, 1), th = 2 * Math.PI * p * p * (3 - 2 * p);
+      cx = Math.sin(th) * BARREL_R * barrelDir; cy = (1 - Math.cos(th)) * BARREL_R;
+    }
+    const kCork = barrelDir ? 1 : 1 - Math.exp(-h / 0.12), dx = (cx - corkX) * kCork, dy = (cy - corkY) * kCork;
+    corkX += dx; corkY += dy;
+    P.addScaledVector(pathR, dx).addScaledVector(pathU, dy);
+    swing.copy(pathR).multiplyScalar(corkX).addScaledVector(pathU, corkY);
+    state.rolling = barrelDir ? 1 : 0;
     state.bank = bank;
     state.inverted = Math.abs(bank) > 90 * D;
 
@@ -483,6 +538,7 @@ export function createFlight(ctx, course, collider) {
         }
       }
       // Dampen aim lead pushing into the wall so jet glides smoothly along it
+      omS.multiplyScalar(0.65);
       aimLeadX *= 0.65;
       aimLeadY *= 0.65;
       if (hitWhat !== 'edge' && hitWhat !== 'ceil') {
@@ -527,6 +583,7 @@ export function createFlight(ctx, course, collider) {
 
     // Publish interpolated aim & FPM world points for HUD and camera (zero allocations)
     state.aimDir.lerpVectors(aimDir0, aimDir, a).normalize();
+    state.swing.lerpVectors(swing0, swing, a);
     state.velDir.lerpVectors(Vdir0, Vdir, a).normalize();
     state.aim.copy(tmp1).addScaledVector(state.aimDir, 500);
     state.fpm.copy(tmp1).addScaledVector(state.velDir, 500);

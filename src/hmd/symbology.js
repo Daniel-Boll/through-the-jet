@@ -179,12 +179,12 @@ export function create(ctx, { run = null } = {}) {
         acFrame(0, 4.5, ppd * z); col(BASE, 1); V.rect(-.86, .42, 1.72, .92); V.num(Math.round(hdg) % 360, 0, .6, .56, .5, 0, 3); }
       const u = ppd * S;
       if (acFrame(-X, -4, u)) { col(BASE, 1); V.rect(-1.25, -.56, 2.5, 1.12); V.num(a.ias * KT, 1.02, -.32, .64, 1); let y = -1.42; const p = .72, T = .46, row = (t, v, d) => { V.text(t, -1.22, y, T * .92, 0); V.num(v, 1.2, y, T, 1, d); y -= p; }; col(BASE, .86);
-        row('GS', Math.hypot(a.vel.x, a.vel.z) * KT, 0); row('M', a.mach, 2); row('G', a.g, 1); row('α', a.aoa / D, 1); }
+        row('GS', Math.hypot(a.vel.x, a.vel.z) * KT, 0); row('M', a.mach, 2); row('G', a.g, 1); if (!run) row('α', a.aoa / D, 1); }
       if (acFrame(X, -4, u)) { const alt = Math.max(0, Math.round(a.altMSL * FT / 10) * 10); col(BASE, 1); V.rect(-1.25, -.56, 2.5, 1.12); const th = (alt / 1000) | 0; V.num(alt % 1000, 1.05, -.32, .5, 1, 0, th ? 3 : 1); if (th) V.num(th, -.34, -.32, .64, 1); let y = -1.42; col(BASE, .86);
-        V.num(Math.abs(Math.round(a.vs * FT * 60 / 50) * 50), 1.2, y, .46, 1); const vy = Math.abs(a.vs) > .5 ? Math.sign(a.vs) : 0; if (vy) V.text(vy > 0 ? '^' : '~', -1.22, y, .46, 0); y -= .72; if (a.altAGL * FT < 5000) { V.text('R', -1.22, y, .42, 0); V.num(Math.max(0, Math.round(a.altAGL * FT / 10) * 10), 1.2, y, .46, 1); } y -= 2.16;
-        if (steerOk) { V.text('WP', -1.22, y, .42, 0); V.num(steerNum, 1.2, y, .46, 1); y -= .72; V.num(steerBrg, -1.22, y, .46, 0, 0, 3); range(1.2, y, .46, 1, steerDist); y -= .72; const t = Math.min(5999, steerDist / Math.max(40, a.tas)); V.num((t % 60) | 0, 1.2, y, .46, 1, 0, 2); V.text(':', .42, y, .46, .5); V.num((t / 60) | 0, .3, y, .46, 1, 0, 2); } }
+        V.num(Math.abs(Math.round(a.vs * FT * 60 / 50) * 50), 1.2, y, .46, 1); const vy = Math.abs(a.vs) > .5 ? Math.sign(a.vs) : 0; if (vy) V.text(vy > 0 ? '^' : '~', -1.22, y, .46, 0); y -= .72; const agl = run ? run.agl() : a.altAGL; if (agl * FT < 5000) { V.text('R', -1.22, y, .42, 0); V.num(Math.max(0, Math.round(agl * FT / 10) * 10), 1.2, y, .46, 1); } y -= 2.16;
+        if (steerOk && !run) { V.text('WP', -1.22, y, .42, 0); V.num(steerNum, 1.2, y, .46, 1); y -= .72; V.num(steerBrg, -1.22, y, .46, 0, 0, 3); range(1.2, y, .46, 1, steerDist); y -= .72; const t = Math.min(5999, steerDist / Math.max(40, a.tas)); V.num((t % 60) | 0, 1.2, y, .46, 1, 0, 2); V.text(':', .42, y, .46, .5); V.num((t / 60) | 0, .3, y, .46, 1, 0, 2); } }
       // stores, under the airspeed column
-      if (acFrame(-X, -4, u)) { stores(-1.22, 1.2, -5.02, .72); }
+      if (!run && acFrame(-X, -4, u)) { stores(-1.22, 1.2, -5.02, .72); }
       // bank scale
       if (acFrame(0, -12, ppd * Math.min(1.25, S))) { col(BASE, .8); for (let i = -3; i <= 3; i++) { const b = i * 10 * D, s = Math.sin(b), c = -Math.cos(b), l = i === 0 ? .55 : i % 3 === 0 ? .5 : .28; V.line(4.4 * s, 4.4 * c, (4.4 + l) * s, (4.4 + l) * c); }
         const r = a.roll / D, over = Math.abs(r) > 33; if (!over || flash(3)) { const b = clamp(r, -33, 33) * D, s = Math.sin(b), c = -Math.cos(b), R = 4.3, q = 3.8, px = -c * .26, py = s * .26; col(BASE, 1); V.line(R * s, R * c, q * s + px, q * c + py); V.line(R * s, R * c, q * s - px, q * c - py); V.line(q * s + px, q * c + py, q * s - px, q * c - py); const sl = clamp(a.beta / D * .5, -1.2, 1.2); V.line(q * s + px + sl * -c, (q - .2) * c + py + sl * s, q * s - px + sl * -c, (q - .2) * c - py + sl * s, lw * 1.6); } }
@@ -207,8 +207,8 @@ export function create(ctx, { run = null } = {}) {
     col(BASE, 1); V.line(0, -.12, -.18 * z, -.4 * z); V.line(0, -.12, .18 * z, -.4 * z); col(BASE, .85); V.num(Math.round(el), 0, 1.35 * z, .45 * z, .5, 0, 1, true);
     headFrame(-10.8 * wide, -3); col(BASE, 1); V.num(ac.ias * KT, .9, -.32, .66, 1); col(BASE, .7); V.text('M', -.9, -1.12, .38, 0); V.num(ac.mach, .9, -1.12, .42, 1, 2);
     headFrame(11.2 * wide, -3); col(BASE, 1); const alt = Math.max(0, Math.round(ac.altMSL * FT / 10) * 10), th = (alt / 1000) | 0; V.num(alt % 1000, 1.2, -.32, .5, 1, 0, th ? 3 : 1); if (th) V.num(th, -.2, -.32, .66, 1); if (ac.altAGL * FT < 5000) { col(BASE, .7); V.text('R', -1, -1.12, .38, 0); V.num(Math.max(0, Math.round(ac.altAGL * FT / 10) * 10), 1.2, -1.12, .42, 1); }
-    headFrame(-10.8 * wide, -9.2); stores(-1.4, .9, 0, .7);
-    if (steerOk) { headFrame(11.2 * wide, -9.2); col(BASE, .86); V.text('WP', -1, 0, .42, 0); V.num(steerNum, 1.2, 0, .46, 1); V.num(steerBrg, -1, -.7, .46, 0, 0, 3); range(1.2, -.7, .46, 1, steerDist); }
+    if (!run) { headFrame(-10.8 * wide, -9.2); stores(-1.4, .9, 0, .7); }
+    if (steerOk && !run) { headFrame(11.2 * wide, -9.2); col(BASE, .86); V.text('WP', -1, 0, .42, 0); V.num(steerNum, 1.2, 0, .46, 1); V.num(steerBrg, -1, -.7, .46, 0, 0, 3); range(1.2, -.7, .46, 1, steerDist); }
     // attitude: the real horizon when it is in view, else an orange-peel arc (longer = nose lower)
     const nx = up[1], ny = up[5], nz = up[9], n2 = nx * nx + ny * ny, px = n2 > 1e-6 ? nx * nz / n2 * F : 1e9, py = n2 > 1e-6 ? ny * nz / n2 * F : 1e9;
     if (Math.abs(px) < FX * .92 && Math.abs(py) < FY * .92) { const n = Math.sqrt(n2), tx = ny / n, ty = -nx / n, l = 13 * ppd; col(BASE, .5); V.frame(0, 0); V.u.uBlank.value[7].set(0, (F * Math.tan(3.6 * D)) + .75 * z * ppd, (W + .4) * ppd, 1.3 * z * ppd); V.flag = 8; V.line(px - tx * l, py - ty * l, px + tx * l, py + ty * l, lw, 2 * ppd); V.flag = 0; }
@@ -278,14 +278,18 @@ export function create(ctx, { run = null } = {}) {
     world(ac.gammaDir.x, ac.gammaDir.y, ac.gammaDir.z); if (cz > .1) ob(sx, sy, 1.1 * U, .9 * U); if (!chase && hud > .5) { body(0, -2.5); if (cz > .1) ob(sx, sy, 2.8 * ppd, 6.5 * ppd); }
     for (let i = 0; i < ctx.tracks.length; i++) { const t = ctx.tracks[i]; if (!t.alive || t.id === hmd.designated) continue; rel(t.pos); if (inField()) ob(sx, sy, .8 * U, .8 * U); } if (steerOk) { rel(steer); if (inField()) ob(sx, sy, .9 * U, 1.3 * U); }
     V.u.uBlank.value[4].set(0, 0, -1e4, -1e4); V.u.uBlank.value[5].set(0, 0, -1e4, -1e4); V.u.uBlank.value[6].set(0, 0, -1e4, -1e4); V.u.uBlank.value[7].set(0, 0, -1e4, -1e4);
-    if (run && chase) { chaseHud(); api.F = F; api.lw = lw; api.K = K; api.HX = HX; api.HY = HY; api.U = U; run.paint(api); return; }
-    V.flag = 16; drawLaunchPoint(); drawGates(); for (let i = 0; i < ctx.tracks.length; i++) if (ctx.tracks[i].alive) { V.flag = ctx.tracks[i].id === hmd.designated || ctx.tracks[i].kind === 'missile' ? 0 : 16; drawTrack(ctx.tracks[i]); } V.flag = 0;
-    drawSeeker();
+    if (run && chase) { chaseHud(); api.inside = false; api.F = F; api.lw = lw; api.K = K; api.HX = HX; api.HY = HY; api.U = U; run.paint(api); return; }
+    V.flag = 16; if (!run) { drawLaunchPoint(); drawGates(); } for (let i = 0; i < ctx.tracks.length; i++) if (ctx.tracks[i].alive) { V.flag = ctx.tracks[i].id === hmd.designated || ctx.tracks[i].kind === 'missile' ? 0 : 16; drawTrack(ctx.tracks[i]); } V.flag = 0;
+    if (!run) drawSeeker();
     if (chase) { chaseHud(); warnings(24 * K * clamp(Math.min(ctx.cssSize.x / 900, ctx.cssSize.y / 620), .7, 1.2), HY - (ctx.cssSize.y < 520 ? 104 : 138) * K); return; }
     if (hud > .01) { alpha = hud; virtualHud(real ? 1 : 1 - headSet); alpha = 1; }
     if (headSet > .01 && panel < .99) offAxis(headSet * (1 - panel));
     // aiming cross
     body(0, 0); const near = smoothstep(cz > 0 ? Math.hypot(sx, sy) : 1e4, 1 * ppd, 2.6 * ppd); if (near > 0) { V.frame(0, 0, ppd * Math.min(1.3, S)); col(BASE, .85 * near * (1 - panel)); V.line(-.3, 0, -.08, 0); V.line(.3, 0, .08, 0); V.line(0, .3, 0, .08); V.line(0, -.3, 0, -.08); }
+    if (run) { // the race layer over the helmet's own set; the place and the calls ride under the speed block
+      const X = 7.6 + (S - 1) * 1.35, on = hud > .5 && acFrame(-X, -4, U); api.inside = true; api.blockX = on ? V.ox : NaN; api.blockY = on ? V.oy : 0; V.frame(0, 0);
+      api.F = F; api.lw = lw; api.K = K; api.HX = HX; api.HY = HY; api.U = U; dasNote(); run.paint(api); return;
+    }
     dasNote(); warnings(U, Math.min(HY * .7, F * Math.tan((real ? 9.5 : 10.5) * D)));
   }
 

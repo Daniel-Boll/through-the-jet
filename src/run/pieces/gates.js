@@ -160,9 +160,11 @@ function makeGateShaderMat(ctx, uGateState) {
         float sd = sdChamferGate(q, hs, chamf);
         float dist = length(vW - uCamPos);
 
-        // Smoothly dissolve the interior translucent membrane right as the camera blasts through (< 28 m)
-        // so passing through a gate NEVER tints the entire viewport, while keeping the frame & shockwave crisp!
-        float nearPlaneFade = smoothstep(8.0, 32.0, dist);
+        // Smoothly dissolve the interior translucent amber field right before the camera passes through (< 42 m)
+        // so passing through never washes the screen, while keeping it boldly readable at 500 m/s!
+        // measured square to the gate, so the wide field near the corners goes at the same moment as the middle
+        vec3 gN = normalize(cross(dFdx(vW), dFdy(vW)));
+        float nearPlaneFade = smoothstep(18.0, 95.0, abs(dot(vW - uCamPos, gN)));
 
         // Distance-adaptive frame thickness & glow so gate stays unmistakable from 2.5 km away!
         float distBoost = clamp(dist / 250.0, 1.0, 6.4);
@@ -188,12 +190,13 @@ function makeGateShaderMat(ctx, uGateState) {
           finishCheck = mod(chk.x + chk.y, 2.0);
         }
 
-        // Translucent interior plane with subtle holographic scanlines & inward guide pulse
+        // Translucent interior amber energy field: clearly readable against white snow & sky, brighter toward the chamfered borders!
         float inside = 1.0 - smoothstep(-0.35, 0.35 + pxM * 0.5, sd);
-        float edgeProx = exp(sd * 0.14) * inside;
-        float scan = 0.82 + 0.18 * sin(q.y * 1.4 - uTime * 3.0);
-        float wavePhase = fract((-sd * 0.095) - uTime * 1.2);
-        float waveBand = exp(-pow((wavePhase - 0.5) * 7.5, 2.0)) * inside * smoothstep(0.0, 1.0, edgeProx + 0.22);
+        float edgeProx = exp(sd * 0.085) * inside; // smooth luminous edge gradient (~12 m inward falloff)
+        float tightEdge = exp(sd * 0.24) * inside; // bright inner border band
+        float scan = 0.88 + 0.12 * sin(q.y * 1.15 - uTime * 3.0);
+        float wavePhase = fract((-sd * 0.075) - uTime * 1.1);
+        float waveBand = exp(-pow((wavePhase - 0.5) * 6.5, 2.0)) * inside * smoothstep(0.0, 1.0, edgeProx + 0.25);
 
         // Dark contrast edge backing so solar amber pops cleanly against dazzling sunlit snow
         float darkRim = (1.0 - smoothstep(rimW * 0.6, rimW * 1.5 + pxM, abs(sd))) * (1.0 - frameCore);
@@ -220,18 +223,18 @@ function makeGateShaderMat(ctx, uGateState) {
           fillAlpha = mix(0.03, 0.18, flick) * nearPlaneFade;
           glowGain = mix(0.42, 1.55, flick);
         } else if (mode > 0.5) {
-          // NEXT: vivid high-vis Solar Amber / Electric Gold-Orange!
-          float pulse = 0.90 + 0.14 * sin(uTime * 5.2);
-          colCore = vec3(4.1, 1.48, 0.08) * pulse;
-          colFill = vec3(1.9, 0.72, 0.05) * scan;
-          fillAlpha = (0.11 + 0.16 * edgeProx + 0.14 * waveBand) * nearPlaneFade;
+          // NEXT: vivid high-vis Solar Amber frame + unmistakable translucent amber field brighter toward edges!
+          float pulse = 0.92 + 0.12 * sin(uTime * 5.2);
+          colCore = vec3(4.2, 1.52, 0.08) * pulse;
+          colFill = mix(vec3(1.45, 0.58, 0.04), vec3(2.45, 1.02, 0.08), edgeProx) * scan;
+          fillAlpha = (0.16 + 0.24 * edgeProx + 0.14 * tightEdge + 0.10 * waveBand) * nearPlaneFade;
           glowGain = 1.18 * (1.0 + 0.48 * smoothstep(280.0, 2200.0, dist));
         } else {
-          // LATER: calmer gold-amber so course line reads clearly ahead without upstaging NEXT
-          colCore = vec3(1.85, 0.68, 0.09);
-          colFill = vec3(1.05, 0.42, 0.06);
-          fillAlpha = (0.04 + 0.06 * edgeProx) * nearPlaneFade;
-          glowGain = 0.68 * (1.0 + 0.38 * smoothstep(420.0, 2400.0, dist));
+          // LATER: calmer translucent gold-amber field so upcoming gates read cleanly against snow
+          colCore = vec3(1.95, 0.72, 0.09);
+          colFill = mix(vec3(0.95, 0.38, 0.04), vec3(1.55, 0.64, 0.07), edgeProx);
+          fillAlpha = (0.09 + 0.16 * edgeProx + 0.08 * tightEdge) * nearPlaneFade;
+          glowGain = 0.72 * (1.0 + 0.38 * smoothstep(420.0, 2400.0, dist));
         }
 
         if (isFinish > 0.5 && mode < 1.5) {

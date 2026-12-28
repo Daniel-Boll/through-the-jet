@@ -229,7 +229,7 @@ function makeVariedCourse() {
   const avgSpd = (v0 + v1) / 2;
   const R = avgSpd / (dh * D);
   const turnAccKt = (v1 - v0) / KT;
-  check('turn: rate up to 39 deg/s & radius ~620-690 m at 825 kt', maxTr >= 35 && maxTr <= 40.5 && R >= 590 && R <= 710, `rate=${maxTr.toFixed(1)} deg/s, R=${R.toFixed(0)} m`);
+  check('turn: rate up to 50 deg/s & radius ~480-560 m at 825 kt', maxTr >= 46 && maxTr <= 50.5 && R >= 470 && R <= 570, `rate=${maxTr.toFixed(1)} deg/s, R=${R.toFixed(0)} m`);
   check('turn: induced drag leaves +28..+37 kt/s net accel', turnAccKt >= 25 && turnAccKt <= 40, `${turnAccKt.toFixed(1)} kt/s`);
   check('aero: crisp AoA (1.5..4.5 deg) & < 1 deg sideslip', maxAoa >= 1.5 && maxAoa <= 4.5 && maxBeta < 1.0, `AoA=${maxAoa.toFixed(2)} deg, beta=${maxBeta.toFixed(2)} deg`);
   ctx.input.stick.x = 0;
@@ -247,7 +247,20 @@ function makeVariedCourse() {
     if (flight.state.bank < prevBank - 0.002) overshot = true;
     prevBank = flight.state.bank;
   }
-  check('roll: peak 300-375 deg/s, stop 50-110 ms, zero overshoot', peakRoll >= 300 && peakRoll <= 375 && stopMs >= 45 && stopMs <= 110 && !overshot, `${peakRoll.toFixed(0)} deg/s, stop=${stopMs.toFixed(0)} ms, over=${overshot}`);
+  check('roll: peak 300-375 deg/s, eases out in 90-170 ms, zero overshoot', peakRoll >= 300 && peakRoll <= 375 && stopMs >= 90 && stopMs <= 170 && !overshot, `${peakRoll.toFixed(0)} deg/s, stop=${stopMs.toFixed(0)} ms, over=${overshot}`);
+
+  // Barrel roll: a short press rolls once round, by itself, and leaves the jet on its line
+  for (const dir of [1, -1]) {
+    flight.reset(0, 0, 500, 1500); ctx.input.pedals = dir;
+    const x0 = ac.pos.x, yB = ac.pos.y, hB = ac.heading; let turned = 0, last = 0, top = 0, jerk = 0, w0 = 0, t = 0, done = 0;
+    for (let i = 0; i < 150; i++) {
+      if (i === 5) ctx.input.pedals = 0; flight.update(1 / 60); t += 1 / 60;
+      turned += wrapA(flight.state.bank - last); last = flight.state.bank; top = Math.max(top, ac.pos.y - yB);
+      const w = ac.omega.z / D; jerk = Math.max(jerk, Math.abs(w - w0)); w0 = w; if (!done && Math.abs(Math.abs(turned) - 2 * Math.PI) < .06) done = t;
+    }
+    check(`barrel roll ${dir > 0 ? 'right' : 'left'}: once round in 0.9-1.6 s, back on the line, no jerk`, Math.abs(turned - dir * 2 * Math.PI) < .02 && done > .9 && done < 1.6 && Math.abs(ac.pos.x - x0) < 1.5 && Math.abs(ac.pos.y - yB) < 1.5 && top > 6 && jerk < 110 && Math.abs(wrapA(ac.heading - hB)) / D < .5,
+      `${(turned / D).toFixed(0)} deg, ${done.toFixed(2)} s, dx=${(ac.pos.x - x0).toFixed(2)} dy=${(ac.pos.y - yB).toFixed(2)} m, up ${top.toFixed(1)} m, step ${jerk.toFixed(0)} deg/s`);
+  }
 
   // Knife-edge straight hold: no gravity sag and no forced bank-to-turn
   flight.reset(0, 0, 450, 1500);

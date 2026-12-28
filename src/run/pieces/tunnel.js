@@ -66,8 +66,8 @@ export function mergeGeos(list) {
   return out;
 }
 
-const LAMP_STEP = 26.0;
-const LAMP_ANGLE = 0.76; // rad (~43.5 deg from crown)
+const LAMP_STEP = 21.0;
+const LAMP_ANGLE = 0.78; // rad (~44.7 deg from crown)
 
 function makeTunnelInteriorMat(ctx) {
   return new THREE.ShaderMaterial({
@@ -111,8 +111,8 @@ function makeTunnelInteriorMat(ctx) {
 
         // Periodic ceiling lamp coordinates along s
         float sIn = fract(s / ${LAMP_STEP.toFixed(1)}) * ${LAMP_STEP.toFixed(1)} - ${(LAMP_STEP * 0.5).toFixed(1)};
-        float sDistW = max(abs(sIn) - 5.2, 0.0);
-        float sDistR = max(abs(sIn) - 3.6, 0.0);
+        float sDistW = max(abs(sIn) - 4.4, 0.0);
+        float sDistR = max(abs(sIn) - 3.1, 0.0);
 
         vec3 col = vec3(0.0);
         float heat = 0.44;
@@ -121,80 +121,80 @@ function makeTunnelInteriorMat(ctx) {
         vec3 ambIrr = atmoAmbient(N);
 
         if (p < 1.5) {
-          // ---- MOODY POURED-CONCRETE VAULT LINING (matches high-contrast reference tunnel) ----
+          // ---- COOL DARK SLATE-GREY POURED-CONCRETE VAULT LINING (matches f0044/f0058!) ----
           float archAngle = (p - 0.5) * 4.72;
           float arcM = archAngle * rad;
 
-          // Subtle architectural concrete ring joints every 14 m + staggered panel seams
-          float ringStep = 14.0;
+          // Ultra-faint hairline circumferential ring joints every 16 m + barely-visible staggered seams
+          float ringStep = 16.0;
           float ringId = floor(s / ringStep);
           float ringPos = fract(s / ringStep) * ringStep;
           float ringDist = min(ringPos, ringStep - ringPos);
-          float fwS = max(fwidth(s), 0.05);
-          float ringJoint = (1.0 - smoothstep(0.05, 0.24 + fwS * 0.7, ringDist)) * 0.46;
+          float fwS = max(fwidth(s), 0.04);
+          float ringJoint = (1.0 - smoothstep(0.018, 0.062 + fwS * 0.34, ringDist)) * 0.032;
 
-          float panelStep = 5.4;
+          float panelStep = 6.4;
           float panelOff = mod(ringId, 2.0) * (panelStep * 0.5);
           float panelPos = fract((arcM + panelOff) / panelStep) * panelStep;
           float panelDist = min(panelPos, panelStep - panelPos);
-          float fwA = max(fwidth(arcM), 0.05);
-          float panelJoint = (1.0 - smoothstep(0.04, 0.16 + fwA * 0.6, panelDist)) * 0.24;
+          float fwA = max(fwidth(arcM), 0.04);
+          float panelJoint = (1.0 - smoothstep(0.018, 0.060 + fwA * 0.30, panelDist)) * 0.016;
 
-          // Organic concrete mottling, damp streaks, and darker exhaust/curb grime (fast 2-octave fbm!)
-          float ringTone = (h11(ringId * 13.7 + 1.3) - 0.5) * 0.09;
-          float nLarge = fbm(vec2(s * 0.038, arcM * 0.075), 3);
-          float nStreaks = vnoise(vec2(s * 0.025, arcM * 0.28));
-          float nFine = vnoise(vec2(s * 0.35, arcM * 0.32));
-          float grime = smoothstep(0.22, 0.0, min(p, 1.0 - p)) * 0.44;
-          float exhaustBand = exp(-pow(archAngle * 1.5, 2.0)) * 0.18;
+          // Subtle longitudinal formwork bands & concrete tonal mottling visible all the way down the sidewalls
+          float ringTone = (h11(ringId * 13.7 + 1.3) - 0.5) * 0.016;
+          float nLarge = fbm(vec2(s * 0.026, arcM * 0.055), 2);
+          float nStreaks = vnoise(vec2(s * 0.014, arcM * 0.24));
+          float ribSubtle = sin(arcM * 0.85) * 0.022;
+          float grime = smoothstep(0.14, 0.0, min(p, 1.0 - p)) * 0.14;
+          float exhaustBand = exp(-pow(archAngle * 1.4, 2.0)) * 0.12;
 
-          // Warm neutral alpine tunnel concrete (matches map.md #625B53 lit / #393631 dark)
-          vec3 conc = vec3(0.162, 0.153, 0.142) * (1.0 + ringTone + (nLarge - 0.5) * 0.36 + (nStreaks - 0.5) * 0.22 + (nFine - 0.5) * 0.14);
+          vec3 conc = vec3(0.074, 0.086, 0.102) * (1.0 + ringTone + ribSubtle + (nLarge - 0.5) * 0.15 + (nStreaks - 0.5) * 0.09);
           conc *= (1.0 - grime - exhaustBand);
           conc *= 1.0 - max(ringJoint, panelJoint);
 
-          // Analytical light pools from white haunch lamps + red crown lamps
+          // Crisp analytical light pools from white side lamps + red crown lamps (cooler darker vault like f0044/f0058!)
           float dAngleL = abs(archAngle - ${LAMP_ANGLE.toFixed(2)});
           float dAngleR = abs(archAngle + ${LAMP_ANGLE.toFixed(2)});
           float dAngleC = abs(archAngle);
 
-          float wPoolL = exp(-(sDistW * sDistW) * 0.020 - dAngleL * dAngleL * 4.6);
-          float wPoolR = exp(-(sDistW * sDistW) * 0.020 - dAngleR * dAngleR * 4.6);
-          float wSoft = (exp(-(sDistW * sDistW) * 0.005 - dAngleL * dAngleL * 0.9) +
-                         exp(-(sDistW * sDistW) * 0.005 - dAngleR * dAngleR * 0.9)) * 0.42;
-          float rPoolC = exp(-(sDistR * sDistR) * 0.028 - dAngleC * dAngleC * 7.5);
-          float rSoft = exp(-(sDistR * sDistR) * 0.008 - dAngleC * dAngleC * 1.8) * 0.36;
+          float wPoolL = exp(-(sDistW * sDistW) * 0.036 - dAngleL * dAngleL * 9.0);
+          float wPoolR = exp(-(sDistW * sDistW) * 0.036 - dAngleR * dAngleR * 9.0);
+          float wSoft = (exp(-(sDistW * sDistW) * 0.007 - dAngleL * dAngleL * 1.25) +
+                         exp(-(sDistW * sDistW) * 0.007 - dAngleR * dAngleR * 1.25)) * 0.12;
+          float rPoolC = exp(-(sDistR * sDistR) * 0.042 - dAngleC * dAngleC * 10.5);
+          float rSoft = exp(-(sDistR * sDistR) * 0.012 - dAngleC * dAngleC * 2.5) * 0.11;
 
-          // Darker interior ambient so lamps & exit daylight dominate dramatically
-          vec3 interiorLight = vec3(0.055, 0.058, 0.064);
-          interiorLight += vec3(1.05, 1.02, 0.94) * ((wPoolL + wPoolR) * 1.18 + wSoft);
-          interiorLight += vec3(1.35, 0.11, 0.06) * (rPoolC * 0.88 + rSoft);
+          // Even, moody cool slate-grey vault down the sidewalls without washed-out white glare on ceiling
+          float wallBounce = 0.88 + 0.12 * smoothstep(0.0, 0.45, min(p, 1.0 - p));
+          vec3 interiorLight = vec3(0.076, 0.088, 0.108) * wallBounce;
+          interiorLight += vec3(0.90, 0.95, 1.02) * ((wPoolL + wPoolR) * 0.34 + wSoft);
+          interiorLight += vec3(1.15, 0.09, 0.05) * (rPoolC * 0.44 + rSoft);
 
-          float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-          vec3 spec = vec3(0.96, 0.95, 0.92) * ((wPoolL + wPoolR) * 0.18 + wSoft * 0.06) * (0.25 + 0.75 * fres);
-          spec += vec3(1.1, 0.14, 0.08) * rPoolC * 0.15 * (0.25 + 0.75 * fres);
+          float fres = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+          vec3 spec = vec3(0.80, 0.88, 0.96) * ((wPoolL + wPoolR) * 0.06 + wSoft * 0.025) * (0.25 + 0.75 * fres);
+          spec += vec3(0.95, 0.10, 0.07) * rPoolC * 0.07 * (0.25 + 0.75 * fres);
 
           // Bright daylight wash pouring in from portals
-          vec3 dayLight = (ambIrr * 1.05 + keyIrr * 0.55 + skyTint * 0.72) * daySpill * 1.15;
-          dayLight += skyTint * portalRim * 0.95;
+          vec3 dayLight = (ambIrr * 0.92 + keyIrr * 0.45 + skyTint * 0.62) * daySpill * 0.96;
+          dayLight += skyTint * portalRim * 0.78;
 
           col = conc * (interiorLight + dayLight) + spec;
           heat = 0.42 + (wPoolL + wPoolR) * 0.06;
         } else if (p < 3.5) {
-          // ---- RAISED LIGHT-GREY CONCRETE SIDEWALKS / WALKWAY CURBS ----
+          // ---- RAISED COOL-GREY CONCRETE SIDEWALKS / WALKWAY CURBS (matches f0044/f0058!) ----
           float localU = p - 2.0;
           float jStep = 7.0;
           float jPos = fract(s / jStep) * jStep;
           float jDist = min(jPos, jStep - jPos);
-          float joint = (1.0 - smoothstep(0.03, 0.13 + fwidth(s) * 0.5, jDist)) * 0.35;
-          float nC = fbm(vec2(s * 0.22, localU * 3.5), 3);
+          float joint = (1.0 - smoothstep(0.03, 0.10 + fwidth(s) * 0.42, jDist)) * 0.14;
+          float nC = fbm(vec2(s * 0.22, localU * 3.5), 2);
 
-          vec3 curbCol = vec3(0.39, 0.375, 0.358) * (0.9 + 0.2 * nC) * (1.0 - joint);
-          curbCol *= mix(0.68, 1.0, smoothstep(0.0, 0.32, localU));
+          vec3 curbCol = vec3(0.20, 0.218, 0.242) * (0.93 + 0.14 * nC) * (1.0 - joint);
+          curbCol *= mix(0.72, 1.0, smoothstep(0.0, 0.30, localU));
 
-          float wPool = exp(-(sDistW * sDistW) * 0.012) * 0.82 + 0.20;
-          vec3 light = vec3(0.11, 0.115, 0.125) + vec3(1.0, 0.98, 0.92) * wPool * 0.65 + vec3(0.9, 0.12, 0.07) * exp(-(sDistR * sDistR) * 0.015) * 0.09;
-          light += (ambIrr * 1.0 + keyIrr * 0.55 + skyTint * 0.4) * daySpill;
+          float wPool = exp(-(sDistW * sDistW) * 0.016) * 0.55 + 0.20;
+          vec3 light = vec3(0.095, 0.108, 0.126) + vec3(0.95, 0.97, 1.0) * wPool * 0.52 + vec3(0.9, 0.11, 0.07) * exp(-(sDistR * sDistR) * 0.016) * 0.07;
+          light += (ambIrr * 0.92 + keyIrr * 0.48 + skyTint * 0.35) * daySpill;
           col = curbCol * light;
           heat = 0.43;
         } else {
@@ -273,33 +273,40 @@ function makePortalMat(ctx) {
       ` + OUT + COMMON + ATMO_GLSL + `
       void main() {
         vec3 N = normalize(gl_FrontFacing ? vN : -vN);
-        vec3 key = atmoKeyLight(vW) / PI;
-        vec3 amb = atmoAmbient(N);
+        // Match WP3 alpine terrain lighting (neutralised sun + cool steel-blue sky shade) so portal brow blends seamlessly!
+        vec3 key = (atmoKeyLight(vW) / PI) * vec3(0.95, 1.00, 1.08);
+        vec3 amb = atmoAmbient(N) * vec3(0.72, 0.95, 1.38);
         float ndl = max(dot(N, uKeyDir), 0.0);
 
-        float n1 = fbm(vW.xz * 0.045 + vW.y * 0.055, 4);
-        float n2 = fbm(vW.xy * 0.18 + vW.z * 0.16, 3);
-        float strata = sin(vW.y * 0.42 + n1 * 4.8) * 0.5 + 0.5;
+        float n1 = fbm(vW.xz * 0.025 + vW.y * 0.030, 3);
+        float n2 = fbm(vW.xy * 0.10 + vW.z * 0.10, 2);
+        float strata = sin(vW.y * 0.24 + n1 * 3.6) * 0.5 + 0.5;
 
         // 1) Crisp bright alpine cast concrete collar (matches map.md #E3E3EC)
-        vec3 cConc = vec3(0.75, 0.76, 0.79) * (0.92 + 0.14 * n1 + 0.05 * (n2 - 0.5));
-        float concSnow = smoothstep(0.68, 0.88, N.y + (n1 - 0.5) * 0.22);
-        cConc = mix(cConc, vec3(0.84, 0.86, 0.90), concSnow * 0.85);
+        vec3 cConc = vec3(0.72, 0.74, 0.78) * (0.93 + 0.12 * n1 + 0.04 * (n2 - 0.5));
+        float concSnow = smoothstep(0.70, 0.90, N.y + (n1 - 0.5) * 0.18);
+        cConc = mix(cConc, vec3(0.86, 0.89, 0.93), concSnow * 0.80);
 
         // 2) Crisp vivid scarlet-red inner safety warning band (matches map.md #E54245)
         vec3 cRed = vec3(0.86, 0.055, 0.050) * (0.94 + 0.10 * n2);
 
-        // 3) Alpine mountain rock + deep snow shroud sealing behind the portal against any terrain/holeTexture
-        vec3 rock = mix(vec3(0.085, 0.090, 0.100), vec3(0.21, 0.20, 0.19), smoothstep(0.22, 0.78, n1));
-        rock *= 0.82 + 0.30 * strata;
-        float mSnow = smoothstep(0.26, 0.62, N.y + (n1 - 0.5) * 0.42);
-        vec3 cMount = mix(rock, vec3(0.84, 0.86, 0.90), mSnow);
+        // 3) WP3-matched cool dark alpine rock brow sealing behind portal (matches shadowed cliff face seamlessly!)
+        vec3 Nflat = normalize(cross(dFdx(vW), dFdy(vW)));
+        if (dot(Nflat, N) < 0.0) Nflat = -Nflat;
+        vec3 Nr = normalize(mix(N, Nflat, 0.65));
+        float rib = fbm(vec2(vW.x * 0.035 + vW.z * 0.035, vW.y * 0.014), 2);
+        vec3 rock = mix(vec3(0.030, 0.036, 0.048), vec3(0.082, 0.086, 0.096), smoothstep(0.18, 0.82, n1 * 0.55 + rib * 0.45));
+        rock *= 0.80 + 0.30 * strata;
+        float mSnow = smoothstep(0.68, 0.88, N.y + (n1 - 0.5) * 0.22);
+        vec3 cMount = mix(rock, vec3(0.86, 0.89, 0.93), mSnow);
 
         vec3 w = max(vZone, vec3(0.0));
         w /= max(w.x + w.y + w.z, 1e-4);
         vec3 alb = cConc * w.x + cRed * w.y + cMount * w.z;
 
-        vec3 col = alb * (key * ndl + amb * 0.97);
+        float ndlR = max(dot(Nr, uKeyDir), 0.0);
+        // Steep concave portal cliff lies mostly in mountain shade like WP3's surrounding rock wall
+        vec3 col = alb * (key * mix(ndl * 0.85, ndlR * 0.20, w.z) + amb * mix(0.95, 0.58, w.z));
         // Subtle crisp red emissive lift so the safety rim pops cleanly at 1.5 km without turning salmon
         col += vec3(0.45, 0.015, 0.012) * w.y;
 
@@ -364,8 +371,8 @@ function tunnelMetrics(f) {
 }
 
 function buildTunnelInterior(course, seg) {
-  const N_ARCH = 26;
-  const step = 8;
+  const N_ARCH = 48; // smooth round circular silhouette at 2560x1440 (no visible polygon facets!)
+  const step = 10;
   const sStart = seg.s0 - 10;
   const sEnd = seg.s1 + 10;
   const segLen = seg.s1 - seg.s0;
@@ -382,21 +389,21 @@ function buildTunnelInterior(course, seg) {
       meta[0] = t;
     } },
     { count: 3, evalPt(f, i, m, out, meta) {
-      const curbW = Math.min(2.4, m.wFloor * 0.18);
-      const curbH = 0.42;
+      const curbW = Math.min(2.9, m.wFloor * 0.20);
+      const curbH = 0.44;
       if (i === 0) { across(f, -m.wFloor - 0.18, f.floor + curbH, out); meta[0] = 2.0; }
       else if (i === 1) { across(f, -(m.wFloor - curbW), f.floor + curbH, out); meta[0] = 2.88; }
       else { across(f, -(m.wFloor - curbW - 0.35), f.floor + 0.05, out); meta[0] = 3.0; }
     } },
     { count: 3, evalPt(f, i, m, out, meta) {
-      const curbW = Math.min(2.4, m.wFloor * 0.18);
-      const curbH = 0.42;
+      const curbW = Math.min(2.9, m.wFloor * 0.20);
+      const curbH = 0.44;
       if (i === 0) { across(f, m.wFloor - curbW - 0.35, f.floor + 0.05, out); meta[0] = 3.0; }
       else if (i === 1) { across(f, m.wFloor - curbW, f.floor + curbH, out); meta[0] = 2.88; }
       else { across(f, m.wFloor + 0.18, f.floor + curbH, out); meta[0] = 2.0; }
     } },
     { count: 5, evalPt(f, i, m, out, meta) {
-      const curbW = Math.min(2.4, m.wFloor * 0.18);
+      const curbW = Math.min(2.9, m.wFloor * 0.20);
       const rw = m.wFloor - curbW - 0.30;
       const t = i / 4;
       const lat = rw * (1 - 2 * t);
@@ -481,7 +488,7 @@ function buildPortalAndShell(course, heights, seg) {
   });
 
   // 2) Architectural portals at BOTH ends (entry: dir = -1, exit: dir = +1)
-  const N_P = 30;
+  const N_P = 48; // silky round portal collar matching the 48-segment vault!
   for (const end of [0, 1]) {
     const sPortal = end === 0 ? seg.s0 : seg.s1;
     const dir = end === 0 ? -1 : 1;
@@ -517,17 +524,17 @@ function buildPortalAndShell(course, heights, seg) {
       z[0] = 0; z[1] = 1; z[2] = 0;
     });
 
-    // d) Wide retaining headwall & mountain collar behind the portal mouth
-    // Adapts dynamically to terrain height `gh` above the portal so even a tall mountain ridge with a
-    // generous holeTexture cutout has ZERO sky/magenta sliver above or beside the portal!
+    // d) Wide retaining rock headwall & mountain collar behind the portal mouth:
+    // Bridges smoothly over WP3's road-graded portal notch (ds=3..20) in dark alpine rock so there is
+    // ZERO white V-notch above the arch and ZERO sky/magenta sliver around the holeTexture cutout!
     const apronS = [
       sPortal + dir * 2.0,
-      sPortal - dir * 3.0,
-      sPortal - dir * 22.0,
-      sPortal - dir * 48.0,
+      sPortal - dir * 5.0,
+      sPortal - dir * 24.0,
+      sPortal - dir * 50.0,
     ];
     const apronRx = [3.3, 18.0, 38.0, 62.0];
-    const apronRy = [3.3, 12.0, 22.0, 28.0];
+    const apronRy = [3.3, 24.0, 56.0, 48.0];
     addStrip(apronS, N_P + 1, (f, m, j, i, out, z) => {
       const t = i / N_P;
       const a = (m.thetaMax + 0.14) * (1 - 2 * t);
@@ -535,20 +542,31 @@ function buildPortalAndShell(course, heights, seg) {
       const rx = m.r + (j === 0 ? ringW - 0.1 : apronRx[j]);
       const ry = m.r + (j === 0 ? ringW - 0.1 : apronRy[j]);
       const lat = Math.sin(a) * rx;
-      const crag = j > 0 ? Math.sin(a * 5.0 + end * 2.1) * 1.4 + Math.cos(a * 9.0) * 0.7 : 0;
-      let y = m.axisY + Math.cos(a) * ry + crag * (j === 1 ? 0.5 : 1.0);
+      const crag = j > 0 ? Math.sin(a * 5.0 + end * 2.1) * 3.4 + Math.cos(a * 11.0 + j * 1.7) * 1.8 : 0;
+      let y = m.axisY + Math.cos(a) * ry + crag * (j === 1 ? 0.55 : 1.0);
       const wx = f.pos.x + f.right.x * lat;
       const wz = f.pos.z + f.right.z * lat;
       const gh = heights ? heights.heightAt(wx, wz) : f.floor;
-      // CRITICAL: keep the crown & upper arch strictly ABOVE the tunnel outer barrel AND smoothly taper flanks below terrain!
-      const minRoofY = m.axisY + Math.cos(a) * (m.r + 4.0);
+      // Sample un-notched flank mountain height (~26 m further into mountain) so road grading at ds=3..18
+      // never pulls the rock headwall brow down into a white V-wedge!
+      const minRoofY = m.axisY + Math.cos(a) * (m.r + 4.2);
       const flankT = Math.max(0, Math.min(1, (Math.abs(a) - 0.95) / 0.55));
       const flankSmooth = flankT * flankT * (3 - 2 * flankT);
-      // Tuck collar flush into the mountain surface (gh + 0.5 at crown, plunging cleanly below terrain on flanks)
-      // so holeTexture cutouts are 100% sealed with zero protruding rock "ears" above the snow slope!
-      const sealY = j >= 2 ? Math.min(gh + 0.5, Math.max(y, gh - 0.5)) : (j === 1 ? Math.min(gh + 0.5, y) : y);
-      const roofY = Math.max(minRoofY, sealY);
-      const sideY = j >= 2 ? Math.min(gh - 8.0, f.floor - 12.0) : Math.max(y, f.floor - 12.0);
+      let roofY;
+      if (j === 0) {
+        roofY = y;
+      } else if (j === 1) {
+        // Solid steep dark-rock headwall brow directly behind the concrete collar (bridges road-graded notch)
+        const flankGh = heights ? Math.max(gh, heights.heightAt(f.pos.x + f.right.x * (lat < 0 ? -m.r - 4 : m.r + 4), f.pos.z + f.right.z * (lat < 0 ? -m.r - 4 : m.r + 4))) : y;
+        roofY = Math.max(minRoofY + 4.0, Math.min(flankGh + 1.5, Math.max(y, gh + 1.5)));
+      } else if (j === 2) {
+        // Past the notch (ds=24 m): meet WP3's mountain surface cleanly without poking above the ridge
+        roofY = Math.max(minRoofY + 2.0, Math.min(gh + 1.0, Math.max(y, gh - 1.0)));
+      } else {
+        // Deep mountain tuck (ds=50 m): safely buried below WP3's slope
+        roofY = Math.max(minRoofY, gh - 8.0);
+      }
+      const sideY = j >= 2 ? Math.min(gh - 8.0, f.floor - 12.0) : Math.max(minRoofY - 12.0, f.floor - 12.0);
       y = roofY * (1 - flankSmooth) + sideY * flankSmooth;
       across(f, lat, y, out);
       z[0] = j === 0 ? 1 : 0; z[1] = 0; z[2] = j === 0 ? 0 : 1;
@@ -594,6 +612,48 @@ export function createTunnel(ctx, course, heights) {
     interiorGeos.push(buildTunnelInterior(course, seg));
     portalGeos.push(buildPortalAndShell(course, heights, seg));
 
+    // Ensure terrain holeTexture clears every texel inside the tunnel mouth whose final height
+    // (after road grading in heights.js) hangs below the tunnel ceiling — prevents a terrain curtain inside portals!
+    const holeTex = heights?.holeTexture;
+    const holeArr = holeTex?.image?.data;
+    if (holeArr && heights.N && heights.SIZE) {
+      const HN = heights.N, HSIZE = heights.SIZE, HHALF = HSIZE * 0.5, HCELL = HSIZE / HN;
+      let patched = false;
+      for (const end of [0, 1]) {
+        const sPortal = end === 0 ? seg.s0 : seg.s1;
+        const dirIn = end === 0 ? 1 : -1;
+        course.at(sPortal + dirIn * 10, f);
+        const cx = f.pos.x, cz = f.pos.z, radScan = f.halfW + 30;
+        const i0 = Math.max(0, Math.floor((cx - radScan + HHALF) / HCELL));
+        const i1 = Math.min(HN - 1, Math.ceil((cx + radScan + HHALF) / HCELL));
+        const j0 = Math.max(0, Math.floor((cz - radScan + HHALF) / HCELL));
+        const j1 = Math.min(HN - 1, Math.ceil((cz + radScan + HHALF) / HCELL));
+        course.at(sPortal, f);
+        const px0 = f.pos.x, pz0 = f.pos.z, tx = f.tan.x, tz = f.tan.z, rx = f.right.x, rz = f.right.z;
+        const th = Math.hypot(tx, tz) || 1;
+        const ntx = tx / th, ntz = tz / th;
+        const hw = f.halfW, clH = f.ceil;
+        for (let jj = j0; jj <= j1; jj++) {
+          const wz = -HHALF + (jj + 0.5) * HCELL;
+          for (let ii = i0; ii <= i1; ii++) {
+            const wx = -HHALF + (ii + 0.5) * HCELL;
+            const dx = wx - px0, dz = wz - pz0;
+            const dPortal = (dx * ntx + dz * ntz) * dirIn;
+            if (dPortal < 1.0 || dPortal > 24.0) continue;
+            const lat = Math.abs(dx * rx + dz * rz);
+            if (lat >= hw + 1.4) continue;
+            const rOut = hw + 2.0;
+            const yTop = (clH - hw) + Math.sqrt(Math.max(0, rOut * rOut - lat * lat));
+            if (heights.heightAt(wx, wz) < yTop + 4.2) {
+              holeArr[jj * HN + ii] = 255;
+              patched = true;
+            }
+          }
+        }
+      }
+      if (patched) holeTex.needsUpdate = true;
+    }
+
     for (let s = seg.s0 + LAMP_STEP * 0.5; s < seg.s1 - LAMP_STEP * 0.35; s += LAMP_STEP) {
       course.at(s, f);
       const m = tunnelMetrics(f);
@@ -609,7 +669,7 @@ export function createTunnel(ctx, course, heights) {
         up.crossVectors(f.tan, sideV).normalize();
         mat4.makeBasis(sideV, up, f.tan);
         q.setFromRotationMatrix(mat4);
-        lampList.push({ pos: p.clone(), quat: q.clone(), scale: new THREE.Vector3(1.25 * wScale, 0.24 * wScale, 11.2), color: whiteCol });
+        lampList.push({ pos: p.clone(), quat: q.clone(), scale: new THREE.Vector3(1.15 * wScale, 0.22 * wScale, 8.8), color: whiteCol });
       }
 
       // Bold center red safety lamp strip along crown
@@ -619,7 +679,7 @@ export function createTunnel(ctx, course, heights) {
       up.crossVectors(f.tan, sideV).normalize();
       mat4.makeBasis(sideV, up, f.tan);
       q.setFromRotationMatrix(mat4);
-      lampList.push({ pos: p.clone(), quat: q.clone(), scale: new THREE.Vector3(1.45 * wScale, 0.26 * wScale, 8.0), color: redCol });
+      lampList.push({ pos: p.clone(), quat: q.clone(), scale: new THREE.Vector3(1.38 * wScale, 0.24 * wScale, 6.4), color: redCol });
     }
 
     // Soft additive daylight exit glow disc placed just inside the exit mouth

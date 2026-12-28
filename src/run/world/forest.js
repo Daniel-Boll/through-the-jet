@@ -478,6 +478,18 @@ export function createForest(ctx, course, heights, terrain) {
     course.at(g.s, fTmp);
     keepOut.push([fTmp.pos.x, fTmp.pos.z, 44 * 44]);
   }
+  for (const seg of course.segments || []) {
+    if (seg.kind !== 4) continue;
+    for (const [sp, dir] of [[seg.s0, 1], [seg.s1, -1]]) {
+      // Keep trees clear of the flared concrete portal collar & lower blasted rock cheeks (while letting scenic pines frame the snow flanks!)
+      course.at(course.wrap(sp - dir * 5), fTmp);
+      keepOut.push([fTmp.pos.x, fTmp.pos.z, 58 * 58]);
+      course.at(course.wrap(sp + dir * 24), fTmp);
+      keepOut.push([fTmp.pos.x, fTmp.pos.z, 82 * 82]);
+      course.at(course.wrap(sp + dir * 68), fTmp);
+      keepOut.push([fTmp.pos.x, fTmp.pos.z, 72 * 72]);
+    }
+  }
   for (const lm of course.landmarks || []) {
     if (lm.type === 'cliff' || lm.type === 'cablecar') continue;
     if (lm.type === 'road' && lm.path?.length >= 2) {

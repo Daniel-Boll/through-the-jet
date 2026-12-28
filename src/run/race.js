@@ -124,7 +124,7 @@ export function createRace(ctx, { course, flight, rivals, records }) {
     rows.push(['Best lap', formatTime(records.best()?.time ?? bestLap), wasBest ? 'good' : undefined]);
     if (laps > 1) rows.push([`Best ${laps} laps`, formatTime(records.bestRace?.(laps) ?? t), newRace ? 'good' : undefined]);
     else progress.splits.forEach((s, i) => rows.push([`Split ${i + 1}`, formatTime(s)]));
-    if (progress.missed) rows.push(['Missed gates', `${progress.missed}  (+${formatTime(progress.penalty)})`, 'bad']);
+    if (progress.missed) rows.push(['Missed gates', `${progress.missed}  (+${progress.penalty} s)`, 'bad']);
     rows.push(['Medal', medal ?? 'None', medal ? 'good' : undefined]);
     if (next) rows.push([`${next[0]} time`, formatTime(medalTime(next[1], L, laps))]);
     if (wasRace !== null && !newRace) rows.push(['Off your best', `+${(t - wasRace).toFixed(3)}`, 'bad']);

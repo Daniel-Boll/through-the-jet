@@ -211,10 +211,31 @@ export function create(ctx) {
     { ink(WHITE); const r = Math.min(w, h) / 2 - 5; V.tri(0, r, -7, r - 12, 7, r - 12); } V.frame(X0 + cx, H - Y0 - cy, 1, 1, 0, 1); ink(YEL); const a = size * 1.4, b = size * 3; V.line(-b, 0, -a, 0, 5); V.line(a, 0, b, 0, 5); V.line(-a, 0, -a, -8, 5); V.line(a, 0, a, -8, 5); V.box(-3, -3, 6, 6); org(X0, Y0);
   }
 
+  // Flying a race: the map and the cameras know the fjords only, so these pages show the course and the field instead.
+  const RACE_MAIN = ['FUEL', 'COURSE', 'RACE', 'SMS'], RACE_SUBS = [['ENG', 'FCS'], ['EFI', 'GATE'], ['LAPS', 'ICAWS'], ['FCS', 'ENG']];
+  const clockAt = (t, x, y, size, c) => { const ms = Math.round(Math.max(0, t) * 1000), k = size * .8; Q(ms % 1000, x, y, size, c, 1, 0, 3); T('.', x - 3 * k, y, size, c, 1); Q((ms / 1000 | 0) % 60, x - 3.35 * k, y, size, c, 1, 0, 2); T(':', x - 5.35 * k, y, size, c, 1); Q(ms / 60000 | 0, x - 5.7 * k, y, size, c, 1); };
+  let courseMid = null;
+  PAGES.COURSE = () => {
+    fill(0, 0, PW, MAIN, BG); const line = ctx.game.course || [], R = ctx.game.race; toolkit.coursePicture(line, 10, 46, PW - 20, MAIN - 56, true); layoutBoxes.length = 0; T('COURSE', 18, 32, 22, CYAN);
+    if (line.length < 2) return;
+    if (courseMid?.line !== line) { let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (const p of line) { a = Math.min(a, p[0]); b = Math.max(b, p[0]); c = Math.min(c, p[1]); d = Math.max(d, p[1]); } courseMid = { line, x: (a + b) / 2, z: (c + d) / 2, k: Math.min((PW - 20) * .82 / (b - a), (MAIN - 56) * .82 / (d - c)) }; }
+    for (const r of R.rivals.list) fill(PW / 2 + (r.pos.x - courseMid.x) * courseMid.k - 6, 46 + (MAIN - 56) / 2 + (r.pos.z - courseMid.z) * courseMid.k - 6, 12, 12, YEL, 6);
+  };
+  const order = [];
+  PAGES.RACE = () => {
+    fill(0, 0, PW, MAIN, BG); const { progress: P, rivals } = ctx.game.race; T('RACE', 18, 32, 22, CYAN); if (!P.attack) { T('LAP', PW - 120, 32, 20, GREY, 1); Q(P.lap, PW - 62, 32, 24, WHITE); T('/', PW - 50, 32, 24, GREY, .5); Q(P.laps, PW - 18, 32, 24, WHITE); }
+    clockAt(P.time, PW / 2 + 150, 108, 46, WHITE); ln(18, 136, PW - 18, 136, RULE, 2);
+    if (P.attack) { T('AGAINST THE CLOCK', PW / 2, 200, 24, GREY, .5); return; }
+    order.length = 0; order.push(-1); for (let i = 0; i < rivals.list.length; i++) order.push(i); const gone = i => i < 0 ? P.gone : P.rivalGone[i]; order.sort((a, b) => gone(b) - gone(a));
+    for (let n = 0; n < order.length && n < 8; n++) { const i = order[n], y = 184 + n * 56, me = i < 0; if (me) fill(12, y - 34, PW - 24, 48, DEEP, 4); Q(n + 1, 60, y, 28, me ? GREEN : GREY); T(me ? 'YOU' : String(rivals.list[i].name || '').toUpperCase(), 92, y, 28, me ? GREEN : WHITE); if (!me) { Q(Math.round(gone(i) - P.gone), PW - 58, y, 26, WHITE, 1, 0, 1, true); T('M', PW - 24, y, 20, GREY, 1); } }
+  };
+  SUBS.GATE = () => { fill(0, 0, 320, SUB, BG); subHead('GATE'); const g = ctx.game.race.gate(); if (!g) return; const d = Math.hypot(g.x - ac.pos.x, g.z - ac.pos.z); if (g.finish) T('LINE', 160, 108, 40, MAG, .5); else Q(g.index, 160, 112, 54, MAG, .5); T('KM', 24, 180, 17, GREY); Q(d / 1000, 296, 180, 28, WHITE, 1, 1); T('SEC', 24, 222, 17, GREY); Q(d / Math.max(60, ac.tas), 296, 222, 28, WHITE, 1, 1); };
+  SUBS.LAPS = () => { fill(0, 0, 320, SUB, BG); subHead('LAPS'); const P = ctx.game.race.progress, b = ctx.game.race.best(); for (let i = 0; i < Math.min(3, P.lapTimes.length); i++) { Q(i + 1, 34, 80 + i * 42, 22, GREY); clockAt(P.lapTimes[i], 300, 80 + i * 42, 26, WHITE); } if (!P.lapTimes.length) T('NONE YET', 160, 110, 20, GREY, .5); T('BEST', 18, 226, 17, GREY); if (b !== null) clockAt(b, 300, 226, 26, GREEN); };
+
   const main = ['FUEL', 'TSD', 'TFLIR', 'SMS'], subs = [['ENG', 'FCS'], ['EFI', 'NAV'], ['DAS', 'TRK'], ['TSD2', 'ICAWS']];
   function portal(i) {
-    const x = i * PW; org(x, TOP); PAGES[main[i]](); org(x, TOP + MAIN); SUBS[subs[i][0]](); org(x + 320, TOP + MAIN); SUBS[subs[i][1]](); org(x, TOP);
-    ln(0, MAIN, PW, MAIN, RULE, 2); ln(320, MAIN, 320, MAIN + SUB, RULE, 2); if (i) ln(0, 0, 0, MAIN + SUB, RULE, 2); if (main[i] === 'TSD') frameBox(3, 3, PW - 6, MAIN - 5, GREEN, 3);
+    const x = i * PW, race = ctx.game.race && ctx.game.state === 'playing', M = race ? RACE_MAIN : main, B = race ? RACE_SUBS : subs; org(x, TOP); PAGES[M[i]](); org(x, TOP + MAIN); SUBS[B[i][0]](); org(x + 320, TOP + MAIN); SUBS[B[i][1]](); org(x, TOP);
+    ln(0, MAIN, PW, MAIN, RULE, 2); ln(320, MAIN, 320, MAIN + SUB, RULE, 2); if (i) ln(0, 0, 0, MAIN + SUB, RULE, 2); if (M[i] === 'TSD') frameBox(3, 3, PW - 6, MAIN - 5, GREEN, 3);
   }
   function standby() { // 512 x 512, own target; y-down units
     X0 = 0; Y0 = H - 512; V.frame(0, 512, 1, 1, 0, -1); fill(0, 0, 512, 512, BG); attitude(112, 66, 288, 350, 22, 6.4, 24);

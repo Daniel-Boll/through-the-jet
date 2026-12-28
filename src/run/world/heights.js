@@ -54,11 +54,17 @@ const GULLY_TILE = new Float32Array(256 * 256);
       const b = pn(i * (48 / 256) + 3.1, j * (48 / 256) - 1.7, 48);
       FINE_TILE[(j << 8) | i] = a * 0.72 + b * 0.28;
 
-      const wx = i * (14 / 256) + pn(i * (6 / 256), j * (6 / 256), 6) * 1.4;
-      const wz = j * (14 / 256) + pn(i * (6 / 256) + 2.3, j * (6 / 256) - 1.9, 6) * 1.4;
-      const r1 = 1.0 - Math.abs(pn(wx, wz, 14));
-      const r2 = 1.0 - Math.abs(pn(wx * 2.0 + 3.7, wz * 2.0 - 2.1, 28));
-      GULLY_TILE[(j << 8) | i] = r1 * r1 * 0.65 + r2 * r2 * 0.35;
+      // Strongly warped, asymmetric branching couloir tile (sparse broad unbroken faces + varied diagonal couloirs!)
+      const u0 = i / 256, v0 = j / 256;
+      const wA = pn(u0 * 3.0 + 1.3, v0 * 3.0 - 0.8, 3);
+      const wB = pn(u0 * 3.0 - 2.1, v0 * 3.0 + 3.4, 3);
+      const wx = u0 * 6.0 + wA * 1.85 + pn(u0 * 5.0 + 0.5, v0 * 5.0 + 1.7, 5) * 0.65;
+      const wz = v0 * 6.0 + wB * 1.85 + pn(u0 * 5.0 - 1.9, v0 * 5.0 - 0.6, 5) * 0.65;
+      const r1 = 1.0 - Math.abs(pn(wx, wz, 6));
+      const r2 = 1.0 - Math.abs(pn(wx * 1.45 + wz * 0.72 + 3.7, wz * 1.45 - wx * 0.72 - 2.1, 11));
+      const breakRaw = pn(u0 * 3.0 + 4.2, v0 * 3.0 - 2.9, 3) * 0.65 + pn(u0 * 5.0 - 1.4, v0 * 5.0 + 2.3, 5) * 0.35;
+      const breakMask = Math.max(0, Math.min(1, (breakRaw + 0.18) * 1.25));
+      GULLY_TILE[(j << 8) | i] = (r1 * r1 * r1 * 0.64 + r2 * r2 * 0.36) * breakMask;
     }
   }
 })();
@@ -704,17 +710,16 @@ export async function bakeHeights(course, progress) {
       const s = seg.s0 - 100 + (k / steps) * (len + 200);
       course.at(course.wrap(s), f);
       const dIn = Math.min(s - seg.s0, seg.s1 - s);
-      // Smoothly taper at entry/exit ends so canyon opens naturally into the approach/exit valleys
-      const endFade = sm(-95, 55, dIn);
+      const endFade = sm(-115, 65, dIn);
       if (endFade <= 0.01) continue;
-      const mouthFlare = Math.pow(1 - sm(-85, 25, dIn), 1.6) * 58;
+      const mouthFlare = Math.pow(1 - sm(-110, 140, dIn), 1.45) * 52;
       const canyonH = Math.max(60, f.ceil - f.floor);
 
       for (const side of [-1, 1]) {
         const sNoise = vnoiseFast(s * 0.0028 + side * 7.3, side * 3.1);
         const sRidge = 1.0 - Math.abs(vnoiseFast(s * 0.0055 - side * 4.2, s * 0.0019));
         // Primary mountain massif rising organically behind the canyon rim (jagged alpine ridges, not rounded domes!)
-        const coreOff = f.halfW + mouthFlare + 215 + sNoise * 65;
+        const coreOff = f.halfW + mouthFlare + 225 + sNoise * 65;
         const cx = f.pos.x + f.right.x * side * coreOff;
         const cz = f.pos.z + f.right.z * side * coreOff;
         const rad = 430 + sRidge * 140;
@@ -730,38 +735,38 @@ export async function bakeHeights(course, progress) {
           for (let i = i0; i <= i1; i++) {
             const wx = -HALF + (i + 0.5) * mCell;
             const cl = cf.clear[cRow + Math.min(CN - 1, i >> 1)];
-            if (cl < 14) continue;
+            if (cl < 22) continue;
             const d = Math.hypot(wx - cx, wz - cz) / rad;
             if (d >= 1) continue;
             // Jagged ridged alpine silhouette instead of round dome
             const arete = 0.66 + 0.48 * ridged4(wx * 0.0024 + side * 1.9, wz * 0.0024 - 1.3);
             const prof = Math.pow(1 - d * d, 1.48);
-            const rimReach = sm(14, 48, cl);
+            const rimReach = sm(22, 66, cl);
             const mh = f.floor + peakLift * prof * arete * rimReach;
             meso[row + i] = smax(meso[row + i], mh, 42);
           }
         }
 
-        // Rim shoulder right outside halfW + 40 m so ground reliably holds >= ceil(s) along the whole gorge
-        const shOff = f.halfW + mouthFlare + 56;
+        // Rim shoulder sitting cleanly behind canyon.js's rimLat (~halfW + 45..66 m) so terrain NEVER crosses canyon walls!
+        const shOff = f.halfW + mouthFlare + 72;
         const sx = f.pos.x + f.right.x * side * shOff;
         const sz = f.pos.z + f.right.z * side * shOff;
-        const sRad = 128;
+        const sRad = 136;
         const si0 = Math.max(0, Math.floor((sx - sRad + HALF) / mCell));
         const si1 = Math.min(MN - 1, Math.ceil((sx + sRad + HALF) / mCell));
         const sj0 = Math.max(0, Math.floor((sz - sRad + HALF) / mCell));
         const sj1 = Math.min(MN - 1, Math.ceil((sz + sRad + HALF) / mCell));
-        const shH = (canyonH * 1.04 + 14 + 26 * sRidge) * endFade;
+        const shH = (canyonH * 1.06 + 18 + 26 * sRidge) * endFade;
         for (let j = sj0; j <= sj1; j++) {
           const wz = -HALF + (j + 0.5) * mCell, row = j * MN, cRow = Math.min(CN - 1, j >> 1) * CN;
           for (let i = si0; i <= si1; i++) {
             const wx = -HALF + (i + 0.5) * mCell;
             const cl = cf.clear[cRow + Math.min(CN - 1, i >> 1)];
-            if (cl < 12) continue;
+            if (cl < 20) continue;
             const d = Math.hypot(wx - sx, wz - sz) / sRad;
             if (d >= 1) continue;
             const crag = 0.88 + 0.22 * (1 - Math.abs(vnoiseFast(wx * 0.007, wz * 0.007)));
-            const mh = f.floor + shH * Math.pow(1 - d * d, 1.15) * crag * sm(12, 38, cl);
+            const mh = f.floor + shH * Math.pow(1 - d * d, 1.15) * crag * sm(20, 58, cl);
             meso[row + i] = smax(meso[row + i], mh, 28);
           }
         }
@@ -781,9 +786,13 @@ export async function bakeHeights(course, progress) {
         const frac = k / steps;
         course.at(lm.s0 + frac * len, f);
         const endT = sm(0.0, 0.14, frac) * sm(0.0, 0.14, 1 - frac);
-        const cx = f.pos.x + f.right.x * side * (f.halfW + off + cW * 0.85);
-        const cz = f.pos.z + f.right.z * side * (f.halfW + off + cW * 0.85);
-        const rad = cW * 1.65;
+        // Broad asymmetric geological headlands & deep irregular snow recesses (zero periodic comb bumps!)
+        const massVar = 0.62 + 0.50 * (vnoiseFast(frac * 2.1 + 1.4, li * 2.7) * 0.5 + 0.5)
+          + 0.22 * vnoiseFast(frac * 4.3 - 3.1, li * 4.3 + 0.9);
+        const setVar = vnoiseFast(frac * 2.9 - 2.2, li * 1.9 + 5.1) * 58.0;
+        const cx = f.pos.x + f.right.x * side * (f.halfW + off + cW * 1.02 + setVar);
+        const cz = f.pos.z + f.right.z * side * (f.halfW + off + cW * 1.02 + setVar);
+        const rad = cW * (1.55 + 0.45 * (vnoiseFast(frac * 2.6 + 6.2, 1.3) * 0.5 + 0.5));
         const i0 = Math.max(0, Math.floor((cx - rad + HALF) / mCell));
         const i1 = Math.min(MN - 1, Math.ceil((cx + rad + HALF) / mCell));
         const j0 = Math.max(0, Math.floor((cz - rad + HALF) / mCell));
@@ -796,8 +805,8 @@ export async function bakeHeights(course, progress) {
             if (cl < off) continue;
             const d = Math.hypot(wx - cx, wz - cz) / rad;
             if (d >= 1) continue;
-            const crag = 0.86 + 0.28 * (1 - Math.abs(vnoiseFast(wx * 0.011, wz * 0.011)));
-            const mh = f.floor + cH * endT * Math.pow(1 - d * d, 0.95) * crag * sm(off, off + 65, cl);
+            const crag = 0.82 + 0.30 * (1 - Math.abs(vnoiseFast(wx * 0.0075 + wz * 0.0025, wz * 0.0075 - wx * 0.0025)));
+            const mh = f.floor + cH * massVar * endT * Math.pow(1 - d * d, 0.95) * crag * sm(off, off + 65, cl);
             meso[row + i] = smax(meso[row + i], mh, 32);
           }
         }
@@ -870,12 +879,20 @@ export async function bakeHeights(course, progress) {
       const cl = cf.clear[ck];
       if (cl < 45) continue;
       const slope = Math.sqrt(slope2);
-      const gully = GULLY_TILE[gRow | (i & 255)];
-      const strata = Math.sin(h * 0.085 + FINE_TILE[gRow | (i & 255)] * 2.6) * 1.4;
+      const wx = -HALF + (i + 0.5) * mCell;
+      const wz = -HALF + (j + 0.5) * mCell;
+      // Patchy aperiodic couloirs with strong varied lean: broad unbroken rock faces alternate with deep branching chutes!
+      const leanShift = Math.round((h - cf.refFloor[ck]) * 0.14 * vnoiseFast(wx * 0.0009 + 3.1, wz * 0.0009 - 1.7));
+      const gi = (i + leanShift) & 255;
+      const gj = (j - (leanShift >> 1)) & 255;
+      const gully = GULLY_TILE[(gj << 8) | gi];
+      const gullyPatch = sm(-0.12, 0.52, vnoiseFast(wx * 0.00105 - 2.3, wz * 0.00105 + 4.7));
+      const gullyVar = gullyPatch * (0.65 + 0.85 * (vnoiseFast(wx * 0.0022 + 5.1, wz * 0.0022 - 1.4) * 0.5 + 0.5));
+      const strata = Math.sin(h * 0.072 + FINE_TILE[gRow | (i & 255)] * 2.9 + wx * 0.0025 - wz * 0.0018) * 1.8;
       const steepMask = sm(0.28, 0.95, slope) * sm(45, 140, cl);
       const elev = h - cf.refFloor[ck];
       const highCrag = elev > 180 ? (1.0 - Math.abs(FINE_TILE[gRow | (i & 255)])) * 14.0 * sm(180, 420, elev) : 0;
-      meso2[k] = h - gully * 17.5 * steepMask + strata * sm(0.60, 1.35, slope) * sm(50, 140, cl) + highCrag;
+      meso2[k] = h - gully * gullyVar * 21.0 * steepMask + strata * sm(0.58, 1.35, slope) * sm(50, 140, cl) + highCrag;
     }
   }
 
@@ -901,6 +918,7 @@ export async function bakeHeights(course, progress) {
   const tunnels = course.segments.filter(g => g.kind === 4);
   const canyons = course.segments.filter(g => g.kind === 3);
   const flatPin = new Float32Array(course.n);
+  const nearCanyon = new Uint8Array(course.n);
   for (let i = 0; i < course.n; i++) {
     const s = i * course.DS;
     let pin = course.samples.kind[i] >= 2 ? 1 : 0;
@@ -914,6 +932,7 @@ export async function bakeHeights(course, progress) {
         const d0 = Math.abs(course.delta(s, g.s0)), d1 = Math.abs(course.delta(s, g.s1));
         const d = Math.min(d0, d1);
         if (d < 105) pin = Math.max(pin, sm(105, 28, d));
+        if (g.kind === 3 && (course.samples.kind[i] === 3 || d < 245)) nearCanyon[i] = 1;
       }
     }
     flatPin[i] = pin;
@@ -1025,104 +1044,121 @@ export async function bakeHeights(course, progress) {
           refineCourse(course, nearIdx, x, z, ref);
           const lat = ref.absLat, hw = ref.halfW, fl = ref.floor, clH = ref.ceil, knd = ref.kind;
 
-          if (knd === 2) {
+          // Signed distance into nearest tunnel segment (> 0 inside tunnel, <= 0 outside portal mouth)
+          let dPortal = -999;
+          if (knd === 4 || flatPin[ref.i] > 0.85) {
+            for (let ti = 0; ti < tunnels.length; ti++) {
+              const tg = tunnels[ti];
+              const d0 = course.delta(tg.s0, ref.s);
+              const d1 = course.delta(ref.s, tg.s1);
+              if (d0 >= -18.0 && d1 >= -18.0) {
+                dPortal = Math.min(d0, d1);
+                break;
+              }
+            }
+          }
+
+          // Signed distance into nearest canyon segment (> 0 inside canyon, <= 0 outside canyon mouth/exit)
+          let dCanyon = -999;
+          if (knd === 3 || nearCanyon[ref.i]) {
+            for (let ci2 = 0; ci2 < canyons.length; ci2++) {
+              const cg = canyons[ci2];
+              const c0 = course.delta(cg.s0, ref.s);
+              const c1 = course.delta(ref.s, cg.s1);
+              if (c0 >= -220.0 && c1 >= -220.0) {
+                dCanyon = Math.min(c0, c1);
+                break;
+              }
+            }
+          }
+
+          if (knd === 4 || dPortal > -18.0) {
+            // Smooth heightfield ramp strictly tucked under the dedicated 3D tunnel mountain portal mesh (terrain.js):
+            // ZERO heightfield triangles inside the flared concrete mouth, ZERO stretched dark tongues on the snow!
+            const tunH = clH - fl;
+            if (dPortal <= 0.0) {
+              if (lat <= hw + 10.0) {
+                h = fl;
+              } else if (lat < hw + 92.0) {
+                const t = sm(hw + 10.0, hw + 92.0, lat);
+                const flankCap = fl + tunH * 0.72 * t + 26.0 * t;
+                h = fl * (1 - t) + Math.min(Math.max(fl + 3.0, h), flankCap + Math.max(0, h - flankCap) * 0.55) * t;
+              }
+            } else if (dPortal < 145.0) {
+              const rRamp = sm(6.0, 64.0, dPortal);
+              const uRamp = sm(50.0, 142.0, dPortal);
+              const latT = sm(hw + 16.0, hw + 102.0, lat);
+              const baseH = fl + (tunH + 6.0) * Math.max(rRamp, latT * 0.62) + 78.0 * uRamp;
+              const flankH = Math.max(baseH, fl + (tunH + 14.0) * latT + 22.0 * latT * sm(0.0, 58.0, dPortal));
+              const blend = Math.max(sm(70.0, 136.0, dPortal), sm(hw + 60.0, hw + 124.0, lat));
+              const target = baseH * (1 - latT * 0.5) + flankH * (latT * 0.5);
+              const mesoSafe = Math.max(clH + 10.0, h);
+              h = Math.max(fl, target * (1 - blend) + Math.max(target, mesoSafe) * blend);
+            } else {
+              h = Math.max(h, clH + 28.0 + 75.0 * sm(95, 220, dPortal));
+            }
+            // Discard heightfield strictly inside the tunnel bore & flared collar where the ramp rises through the arch
+            if (dPortal >= -12.0 && dPortal <= 64.0) {
+              const tHood = Math.max(0, Math.min(1, dPortal / 18.0));
+              const rOut = dPortal <= 0.0
+                ? hw + 8.5
+                : (hw * 1.78 + 4.5) * (1.0 - tHood) + (hw + 4.5) * tHood;
+              if (lat < rOut) {
+                const yTop = (clH - hw) + Math.sqrt(Math.max(0, rOut * rOut - lat * lat));
+                if (h > fl + 0.30 && h < yTop + 6.5) holeData[outRow + i] = 255;
+              }
+            }
+          } else if (knd === 2) {
             const flatW = hw + 88;
             if (lat <= flatW) h = fl - 0.08;
             else if (lat < flatW + 85) {
               const t = sm(flatW, flatW + 85, lat);
               h = (fl - 0.08) * (1 - t) + Math.max(fl + 0.5, h) * t;
             }
-          } else if (knd === 3) {
-            let dCanyon = 999;
-            for (let ci2 = 0; ci2 < canyons.length; ci2++) {
-              const cg = canyons[ci2];
-              if (ref.s >= cg.s0 - 8 && ref.s <= cg.s1 + 8) {
-                dCanyon = Math.min(ref.s - cg.s0, cg.s1 - ref.s);
-                break;
-              }
-            }
-            const endBlend = sm(0, 32, dCanyon);
-            if (lat <= hw + 1.0) h = fl;
-            else if (lat <= hw + 38.0) {
-              // Reach ceil(s) within ~38 m outside halfW along the entire canyon length
-              const rimH = Math.max(clH + 4.0, h);
-              const wallH = fl + (rimH - fl) * sm(hw + 1.0, hw + 38.0, lat);
-              h = Math.max(fl, h * (1 - endBlend) + wallH * endBlend);
-            } else if (lat < hw + 110.0) {
-              // Hold >= ceil(s) behind the rim and hand off seamlessly to the meso mountain massif
-              const rimTarget = Math.max(clH + 4.0, h);
-              h = h * (1 - endBlend) + rimTarget * endBlend;
-            }
-          } else if (knd === 4) {
-            let dPortal = 999;
-            for (let ti = 0; ti < tunnels.length; ti++) {
-              const tg = tunnels[ti];
-              if (ref.s >= tg.s0 - 8 && ref.s <= tg.s1 + 8) {
-                dPortal = Math.min(ref.s - tg.s0, tg.s1 - ref.s);
-                break;
-              }
-            }
-            // Natural sloped rock-and-snow mountainside around the tunnel portal (broad organic alpine face,
-            // NO flat vertical slab, NO narrow hump, convexly covering tunnel.js shroud across d=3..48!)
-            const tunH = clH - fl;
-            const cragRib = (vnoiseFast(x * 0.014 + 1.7, z * 0.014 - 2.3) * 0.5 + 0.5) * 14.0
-              + (1.0 - Math.abs(vnoiseFast(x * 0.032 - 3.1, z * 0.032 + 1.4))) * 6.0;
-            const asymT = sm(-hw - 75.0, hw + 75.0, ref.lat);
-            const diagRidge = (asymT * 28.0 + (Math.sin(ref.lat * 0.026 + dPortal * 0.022) * 0.5 + 0.5) * 6.0) * sm(2.0, 34.0, dPortal);
-            if (dPortal <= 1.5) {
-              if (lat <= hw + 3.0) {
-                h = fl;
-              } else if (lat < hw + 72) {
-                const t = sm(hw + 3.0, hw + 72, lat);
-                const flankCap = fl + tunH * 0.85 * t + 22.0 * t;
-                h = fl * (1 - t) + Math.min(Math.max(fl + 6.0, h), flankCap + Math.max(0, h - flankCap) * 0.45) * t;
-              }
-            } else if (dPortal < 120) {
-              // Broad continuous ~42 deg mountain face rising over the portal collar from d=2 m onward (convex across d=3..48!)
-              const t22 = Math.max(0, Math.min(1, (dPortal - 1.5) / 20.5));
-              const t120 = Math.max(0, Math.min(1, (dPortal - 1.5) / 118.5));
-              const collarLift = sm(1.5, 4.5, dPortal);
-              const browBase = fl + (tunH + 7.0) * (lat <= hw + 4.0 ? collarLift : Math.max(collarLift, sm(hw + 3.0, hw + 55.0, lat)));
-              const baseSlope = browBase + 22.0 * Math.pow(t22, 0.72) + 94.0 * Math.pow(t120, 0.84);
-              const latW = sm(hw * 0.65, hw + 75.0, lat);
-              const sideLift = latW * (18.0 + 26.0 * sm(0, 50, dPortal)) + diagRidge;
-              const naturalH = baseSlope + sideLift + cragRib * sm(4.0, 28.0, dPortal);
-              const mesoW = sm(26.0, 105.0, dPortal);
-              const cappedMeso = Math.max(clH + 26.0, h);
-              h = Math.max(naturalH * (1 - mesoW) + Math.max(naturalH, cappedMeso) * mesoW, fl);
-              // Prevent meso from bulging into a vertical slab right above the mouth
-              const mouthCap = browBase + 26.0 * Math.pow(t22, 0.72) + 116.0 * Math.pow(t120, 0.84) + sideLift * 1.12 + cragRib;
-              if (h > mouthCap) h = mouthCap + (h - mouthCap) * mesoW;
-            } else {
-              h = Math.max(h, clH + 28.0 + 75.0 * sm(95, 220, dPortal));
-            }
-            // Keep holeTexture cutout precisely aligned with the portal opening
-            if (dPortal >= 1.5 && dPortal <= 22.0 && lat < hw + 1.2) {
-              const rOut = hw + 1.8;
-              const yTop = (clH - hw) + Math.sqrt(Math.max(0, rOut * rOut - lat * lat));
-              if (h < yTop + 3.4) holeData[outRow + i] = 255;
+          } else if (knd === 3 || dCanyon >= 0.0) {
+            // Precision join with WP4 canyon.js:
+            // At dCanyon=0 (mouth), mountain shoulder starts smoothly at hw+6..hw+42 so canyon.js's front cut edge
+            // embeds cleanly inside the mountain flanks (zero floating ice rectangle, zero exposed grey cheek!),
+            // then recedes smoothly to hw+14..hw+52 inside the gorge (zero dark rock slivers poking through ice!).
+            const innerFoot = hw + 6.0 + 8.0 * sm(0.0, 55.0, dCanyon);
+            const outerRim = innerFoot + 36.0 + 4.0 * sm(0.0, 80.0, dCanyon);
+            // Smooth bicubic height without FINE_TILE spikes inside the shoulder join so terrain never pokes jagged slivers!
+            const hSmooth = r0[i] * wz0 + r1[i] * wz1 + r2[i] * wz2 + r3[i] * wz3;
+            const hBase = lat < outerRim + 18.0 ? hSmooth : h;
+            if (lat <= innerFoot) {
+              h = fl;
+            } else if (lat <= outerRim) {
+              const rimH = Math.max(clH + 14.0, hBase);
+              h = fl + (rimH - fl) * sm(innerFoot, outerRim, lat);
+            } else if (lat < outerRim + 45.0) {
+              const rimTarget = Math.max(clH + 14.0, hBase);
+              const tOut = sm(outerRim, outerRim + 45.0, lat);
+              h = rimTarget * (1 - tOut) + Math.max(clH + 10.0, h) * tOut;
             }
           } else {
-            // Open (0) & Forest (1): natural rolling alpine corridor floor (gullies, drifts, wind lips up to ~8 m,
-            // wavelengths 45..240 m, damped smoothly near gates, portals & lake; 24 m flight line stays well clear!)
+            // Open (0) & Forest (1): natural rolling alpine corridor floor + seamless transition into canyon mouth shoulders!
             const pin = flatPin[ref.i];
             const damp = 1.0 - pin * 0.86;
             const sw220 = vnoiseFast(x * 0.0046 + 1.3, z * 0.0046 - 2.7);
             const dr105 = vnoiseFast(x * 0.0102 - 4.1, z * 0.0102 + 3.2);
             const lip48 = (1.0 - Math.abs(vnoiseFast(x * 0.021 + 2.4, z * 0.021 - 5.1))) * 2.0 - 1.0;
-            // Subtle cross-corridor crown/gully modulation
             let relief = (sw220 * 3.4 + dr105 * 2.8 + lip48 * 1.7) * damp;
-            // Keep centerline (+lat <= 35 m) safely below +4.6 m while letting gullies dip -7.5 m and sides roll up to +6.5 m
             const maxUp = 4.6 + 2.2 * sm(24, 65, lat);
             if (relief > maxUp) relief = maxUp + (relief - maxUp) * 0.25;
             const tightEdge = ref.lat > 0 ? tightR[ref.i] : tightL[ref.i];
-            const blendSpan = 62.0 - 38.0 * tightEdge;
-            if (lat <= hw + 2.5) {
-              h = fl + relief;
-            } else if (lat < hw + blendSpan) {
-              const t = sm(hw + 2.5, hw + blendSpan, lat);
-              const edgeH = fl + relief;
-              h = edgeH * (1 - t) + h * t;
+            // Approaching/leaving a canyon mouth (dCanyon in [-220, 0]): smoothly meet innerFoot (hw+6) & rampW (36 m)
+            // with smooth mountain flanks (zero FINE_TILE jagged slivers, zero abrupt discontinuity at can.s0!)
+            const canMouthT = dCanyon > -220.0 ? sm(-220.0, 0.0, dCanyon) : 0.0;
+            const footLat = hw + 2.5 + 3.5 * canMouthT;
+            const blendSpan = (62.0 - 38.0 * tightEdge) * (1 - canMouthT) + 36.0 * canMouthT;
+            const hSmooth = canMouthT > 0.05 ? (r0[i] * wz0 + r1[i] * wz1 + r2[i] * wz2 + r3[i] * wz3) : h;
+            const hWall = h * (1 - canMouthT) + Math.max(clH + 14.0, hSmooth) * canMouthT;
+            if (lat <= footLat) {
+              h = fl + relief * (1 - canMouthT * 0.92);
+            } else if (lat < footLat + blendSpan) {
+              const t = sm(footLat, footLat + blendSpan, lat);
+              const edgeH = fl + relief * (1 - canMouthT * 0.92);
+              h = edgeH * (1 - t) + hWall * t;
             }
           }
         }
@@ -1158,19 +1194,24 @@ export async function bakeHeights(course, progress) {
     }
   }
 
-  // ---- Stage 5b: Wind-sculpted snow drift aprons around spire, boulder & needle bases ----
+  // ---- Stage 5b: Wind-sculpted snow drift aprons & elongated snow-rib tails around spire, boulder & needle bases ----
   for (let li = 0; li < landmarks.length; li++) {
     const lm = landmarks[li];
     if (lm.type !== 'spire' && lm.type !== 'boulder' && lm.type !== 'needle') continue;
     const [w, h] = lm.size || [24, 18];
     const rRock = w * 0.5;
-    // Taller solid boulders (h > rRock) have sphere equator at p.y + (h - rRock): drift snow smoothly up their waist!
-    const waistLift = lm.type === 'boulder' && lm.solid && h > rRock ? Math.min(11.5, (h - rRock) * 0.68) : 0;
-    const driftW = waistLift > 4 ? Math.min(22, Math.max(12, rRock * 0.68)) : Math.min(26, Math.max(10, rRock * 0.85));
-    const rMax = rRock + driftW;
-    const driftH = lm.type === 'spire' ? Math.min(6.2, h * 0.075)
-      : Math.max(Math.min(4.2, h * 0.16), waistLift);
+    const isBigRib = lm.type === 'boulder' && lm.solid && rRock >= 20;
+    const waistLift = lm.type === 'boulder' && lm.solid && h > rRock ? Math.min(13.5, (h - rRock) * 0.78) : 0;
+    const driftW = isBigRib ? Math.min(18, rRock * 0.58) : Math.min(26, Math.max(10, rRock * 0.85));
+    const rMax = isBigRib ? rRock * 2.25 : rRock + driftW;
+    const driftH = lm.type === 'spire' ? Math.min(9.5, h * 0.11)
+      : Math.max(Math.min(4.8, h * 0.18), waistLift);
     const wx0 = lm.pos.x, wz0 = lm.pos.z;
+    const hdg = lm.heading ?? 0;
+    const fwdX = isBigRib ? Math.sin(hdg) : 0.84;
+    const fwdZ = isBigRib ? -Math.cos(hdg) : 0.54;
+    const rgtX = isBigRib ? Math.cos(hdg) : -0.54;
+    const rgtZ = isBigRib ? Math.sin(hdg) : 0.84;
     const i0 = Math.max(0, Math.floor((wx0 - rMax - 6 + HALF) / CELL));
     const i1 = Math.min(N - 1, Math.ceil((wx0 + rMax + 6 + HALF) / CELL));
     const j0 = Math.max(0, Math.floor((wz0 - rMax - 6 + HALF) / CELL));
@@ -1180,12 +1221,23 @@ export async function bakeHeights(course, progress) {
       for (let i = i0; i <= i1; i++) {
         const wx = -HALF + (i + 0.5) * CELL;
         const dx = wx - wx0, dz = wz - wz0;
-        const alongW = dx * 0.84 + dz * 0.54;
-        const crossW = -dx * 0.54 + dz * 0.84;
-        const leeStretch = alongW > 0 ? 0.78 : 1.04;
-        const effD = Math.hypot(alongW * leeStretch, crossW);
-        if (effD >= rMax) continue;
-        const t = effD <= rRock ? 1.0 : sm(rMax, rRock * 0.90, effD);
+        const alongW = dx * fwdX + dz * fwdZ;
+        const crossW = dx * rgtX + dz * rgtZ;
+        let effD;
+        if (isBigRib) {
+          // Elongated snow-draped ridge fore & aft along flight line (breaks round rock-pair silhouettes like f0293!)
+          // Stays tight laterally toward the race line (sign(lm.lat)) so centerline |lat| <= 20 stays clear!
+          const sideSign = (lm.lat ?? 0) >= 0 ? 1 : -1;
+          const crossScale = crossW * sideSign < 0 ? 1.32 : 0.82;
+          const alongScale = alongW < 0 ? 0.46 : 0.56;
+          effD = Math.hypot(alongW * alongScale, crossW * crossScale);
+        } else {
+          const leeStretch = alongW > 0 ? 0.72 : 1.05;
+          effD = Math.hypot(alongW * leeStretch, crossW);
+        }
+        const limitR = isBigRib ? rRock + driftW : rMax;
+        if (effD >= limitR) continue;
+        const t = effD <= rRock * 0.92 ? 1.0 : sm(limitR, rRock * 0.85, effD);
         const ripple = 0.90 + 0.16 * vnoiseFast(wx * 0.06 + li, wz * 0.06);
         data[row + i] += driftH * t * t * ripple;
       }
@@ -1253,14 +1305,69 @@ export async function bakeHeights(course, progress) {
         }
       }
     }
+    // Precompute portal plane data so road grading STOPS cleanly outside every tunnel mouth (never lowers terrain inside!)
+    const portalPlanes = [];
+    for (let ti = 0; ti < tunnels.length; ti++) {
+      const tg = tunnels[ti];
+      for (const [sp, dirIn] of [[tg.s0, 1], [tg.s1, -1]]) {
+        course.at(sp, f);
+        const th = Math.hypot(f.tan.x, f.tan.z) || 1;
+        portalPlanes.push({ x: f.pos.x, z: f.pos.z, tx: (f.tan.x / th) * dirIn, tz: (f.tan.z / th) * dirIn, r: f.halfW + 65 });
+      }
+    }
     for (let j = bj0; j <= bj1; j++) {
-      const row = j * N, lRow = (j - bj0) * bw;
+      const wz = -HALF + (j + 0.5) * CELL, row = j * N, lRow = (j - bj0) * bw;
       for (let i = bi0; i <= bi1; i++) {
         const lk = lRow + (i - bi0);
         const d = bestD[lk];
         if (d >= padW) continue;
-        const wBlend = sm(padW, halfRW, d);
+        let wBlend = sm(padW, halfRW, d);
+        const wx = -HALF + (i + 0.5) * CELL;
+        for (let pi = 0; pi < portalPlanes.length; pi++) {
+          const pp = portalPlanes[pi];
+          const dx = wx - pp.x, dz = wz - pp.z;
+          if (dx * dx + dz * dz < pp.r * pp.r) {
+            const dIn = dx * pp.tx + dz * pp.tz;
+            if (dIn > -6.0) wBlend *= sm(0.5, -6.0, dIn);
+          }
+        }
+        if (wBlend <= 1e-4) continue;
         data[row + i] = data[row + i] * (1 - wBlend) + bestY[lk] * wBlend;
+      }
+    }
+  }
+
+  // ---- Stage 5b3: Final post-grading tunnel portal holeTexture verification pass ----
+  // Guarantees ZERO terrain curtain inside any tunnel mouth even after road grading or landmark drifts!
+  for (let ti = 0; ti < tunnels.length; ti++) {
+    const tg = tunnels[ti];
+    for (const [sp, dirIn] of [[tg.s0, 1], [tg.s1, -1]]) {
+      course.at(course.wrap(sp + dirIn * 24), f);
+      const cx = f.pos.x, cz = f.pos.z, scanR = f.halfW + 90;
+      const i0 = Math.max(0, Math.floor((cx - scanR + HALF) / CELL));
+      const i1 = Math.min(N - 1, Math.ceil((cx + scanR + HALF) / CELL));
+      const j0 = Math.max(0, Math.floor((cz - scanR + HALF) / CELL));
+      const j1 = Math.min(N - 1, Math.ceil((cz + scanR + HALF) / CELL));
+      for (let j = j0; j <= j1; j++) {
+        const wz = -HALF + (j + 0.5) * CELL, outRow = j * N, cRow = Math.min(CN - 1, j >> 3) * CN;
+        for (let i = i0; i <= i1; i++) {
+          const wx = -HALF + (i + 0.5) * CELL;
+          const nearIdx = cfIdx[cRow + Math.min(CN - 1, i >> 3)];
+          refineCourse(course, nearIdx, wx, wz, ref);
+          const d0 = course.delta(tg.s0, ref.s), d1 = course.delta(ref.s, tg.s1);
+          if (d0 < -12.0 || d1 < -12.0) continue;
+          const dPortal = Math.min(d0, d1);
+          if (dPortal > 64.0) continue;
+          const tHood = Math.max(0, Math.min(1, dPortal / 18.0));
+          const rOut = dPortal <= 0.0
+            ? ref.halfW + 8.5
+            : (ref.halfW * 1.78 + 4.5) * (1.0 - tHood) + (ref.halfW + 4.5) * tHood;
+          if (ref.absLat < rOut) {
+            const yTop = (ref.ceil - ref.halfW) + Math.sqrt(Math.max(0, rOut * rOut - ref.absLat * ref.absLat));
+            const hCur = data[outRow + i];
+            if (hCur > ref.floor + 0.30 && hCur < yTop + 6.5) holeData[outRow + i] = 255;
+          }
+        }
       }
     }
   }
@@ -1382,30 +1489,28 @@ export async function bakeHeights(course, progress) {
       boulders.push({ x: bx, y: minFoot + bh * 0.08, z: bz, r, h: bh, rot: brnd() * 6.283, big: big ? 1 : 0 });
     }
   }
-  // Stage 6b: Clustered corridor stones & low angular rocks poking through snow (<= 4.0 m tall, like f0020 & f0155!)
-  for (let s = 30; s < course.length - 30; s += 28) {
+  // Stage 6b: Sparse snow-embedded angular rock outcrops in open/forest corridors (<= 3.8 m tall, natural alpine scatter)
+  for (let s = 35; s < course.length - 35; s += 44) {
     course.at(s, f);
     if (f.kind > 1) continue;
     const gi = Math.round(course.wrap(s) / course.DS) % course.n;
-    if (flatPin[gi] > 0.45) continue;
-    // Place 1-2 small clusters of 2-4 dark angular stones across the corridor floor
-    const clusters = brnd() < 0.55 ? 2 : 1;
-    for (let c = 0; c < clusters; c++) {
-      const cLat = (brnd() * 2 - 1) * Math.max(25, f.halfW - 14);
-      const cx0 = f.pos.x + f.right.x * cLat;
-      const cz0 = f.pos.z + f.right.z * cLat;
-      if (nearLandmark(cx0, cz0, 12)) continue;
-      const nRocks = 2 + Math.floor(brnd() * 3);
-      for (let k = 0; k < nRocks; k++) {
-        const bx = cx0 + (brnd() - 0.5) * 26;
-        const bz = cz0 + (brnd() - 0.5) * 26;
-        if (Math.abs(bx) > HALF - 60 || Math.abs(bz) > HALF - 60) continue;
-        if (nearLandmark(bx, bz, 6)) continue;
-        const hc = heightAt(bx, bz);
-        const r = 2.0 + brnd() * 3.4;
-        const bh = Math.min(3.8, r * (0.52 + brnd() * 0.34)); // strictly <= 3.8 m tall!
-        boulders.push({ x: bx, y: hc - bh * 0.14, z: bz, r, h: bh, rot: brnd() * 6.283, big: 0 });
-      }
+    if (flatPin[gi] > 0.40) continue;
+    if (brnd() > 0.62) continue;
+    const side = brnd() < 0.5 ? -1 : 1;
+    const cLat = side * (34 + brnd() * Math.max(18, f.halfW - 46));
+    const cx0 = f.pos.x + f.right.x * cLat;
+    const cz0 = f.pos.z + f.right.z * cLat;
+    if (nearLandmark(cx0, cz0, 18)) continue;
+    const nRocks = 1 + Math.floor(brnd() * 2);
+    for (let k = 0; k < nRocks; k++) {
+      const bx = cx0 + (brnd() - 0.5) * 20;
+      const bz = cz0 + (brnd() - 0.5) * 20;
+      if (Math.abs(bx) > HALF - 60 || Math.abs(bz) > HALF - 60) continue;
+      if (nearLandmark(bx, bz, 10)) continue;
+      const hc = heightAt(bx, bz);
+      const r = 2.8 + brnd() * 4.2;
+      const bh = Math.min(3.6, r * (0.42 + brnd() * 0.28)); // strictly <= 3.6 m tall!
+      boulders.push({ x: bx, y: hc - bh * 0.20, z: bz, r, h: bh, rot: brnd() * 6.283, big: 0 });
     }
   }
   await maybeYield(0.98);

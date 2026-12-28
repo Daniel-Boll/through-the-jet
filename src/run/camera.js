@@ -22,8 +22,8 @@ const DIST_MAX = 1.06 * L_JET;    // 16.64 m behind CG under hard acceleration (
 const HEIGHT_RATIO = 0.275;       // ~4.1 m above CG at cruise (dorsal wing view), scales cleanly on brake
 const LOOK_DOWN_RAD = 4.5 * D;    // keeps vanishing point at y ~ 45%, CG at y ~ 62%, bottom wing clear of frame edge
 const MAX_CAM_ROLL = 19.0 * D;    // world-up bank tilt peak at knife-edge, 0 deg when inverted
-const TAU_ROLL = 0.17;            // s roll coupling lag (~70-100 ms zero-crossing lag)
-const TAU_LOOK_H = 0.055;         // s horizontal 50/50 look-ahead follow
+const ROLL_W = 10;                // rad/s critically damped horizon tilt: no jerk when the wings snap over
+const TAU_LOOK_H = 0.09;         // s horizontal 50/50 look-ahead follow
 const TAU_LOOK_V = 0.13;          // s vertical pitch lag (drops jet lower in dives for sightlines)
 const TAU_COLL_REC = 0.15;        // s collision recovery (~0.45 s to 95%)
 const DIST_OMEGA = 4.4;           // rad/s critically-damped distance spring (~0.45 s settle)
@@ -68,7 +68,7 @@ export function createCamera(ctx, course, collider) {
   let cold = true;
   let clock = 0;
   let distX = DIST_CRUISE, distV = 0;
-  let camRoll = 0;
+  let camRoll = 0, camRollV = 0, calm = 1;
   let collFrac = 1;
   let fov = 73;
   let lookPitchS = 0;
@@ -185,6 +185,7 @@ export function createCamera(ctx, course, collider) {
 
     const fl = readFlightVectors();
     anchor.copy(CG).applyQuaternion(ac.quat).add(ac.pos);
+    if (fl?.swing) anchor.addScaledVector(fl.swing, -0.85); // a barrel roll goes round the line, the camera stays on it
 
     if (ac.crashed) {
       updateCrash(stepDt);
@@ -204,8 +205,8 @@ export function createCamera(ctx, course, collider) {
     const turnRate = fl ? fl.turnRate : ac.omega.length();
     const scraping = !!(fl?.scraping);
 
-    // 1. 50/50 look direction halfway between aim target and velocity vector
-    wantLook.copy(velDir).multiplyScalar(0.50).addScaledVector(aimDir, 0.50);
+    // 1. Look into the turn: between the velocity vector and the aim target, nearer the aim
+    wantLook.copy(velDir).multiplyScalar(0.36).addScaledVector(aimDir, 0.64);
     if (wantLook.lengthSq() < 1e-6) wantLook.copy(velDir);
     wantLook.normalize();
 
@@ -258,11 +259,13 @@ export function createCamera(ctx, course, collider) {
     // 4. World-up-locked bank tilt: targetCamRoll = -MAX_CAM_ROLL * dot(jetRight, UP), tau = 0.17 s
     jetRight.set(1, 0, 0).applyQuaternion(ac.quat);
     const rollAmt = MAX_CAM_ROLL * clamp(mv, 0, 1.4);
-    const targetCamRoll = -rollAmt * jetRight.dot(UP);
+    if (stepDt > 0) calm += ((fl?.rolling ? 0.3 : 1) - calm) * (1 - Math.exp(-stepDt / 0.12)); // the horizon hardly rocks during a barrel roll
+    const targetCamRoll = -rollAmt * calm * jetRight.dot(UP);
     if (cold) {
-      camRoll = targetCamRoll;
+      camRoll = targetCamRoll; camRollV = 0; calm = 1;
     } else if (stepDt > 0) {
-      camRoll += (targetCamRoll - camRoll) * (1 - Math.exp(-stepDt / TAU_ROLL));
+      const e = Math.exp(-ROLL_W * stepDt), d = camRoll - targetCamRoll, q = (camRollV + ROLL_W * d) * stepDt;
+      camRollV = (camRollV - ROLL_W * q) * e; camRoll = targetCamRoll + (d + q) * e;
     }
 
     // 5. Instant 1-frame Look-Behind cut

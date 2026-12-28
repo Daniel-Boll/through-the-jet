@@ -127,8 +127,8 @@ export function createHud(ctx, race) {
     }
     if (low < -52) put(layout.place, -xi - 62 * u, yc + low * u, -xi - 14 * u, yc - 50 * u); else none(layout.place);
     // at the speed bar, where the original writes AB: the throttle is full unless the brake is held
-    if (ctx.ac.brake > .3) { A.col(A.CAUTION, 1); V.text('BRAKE', 8, 37, 9.5, 0); }
-    if (ctx.sys.flight?.state?.scraping) { redText(1); V.text('SCRAPE', 8, -46, 9.5, 0); }
+    if (ctx.ac.brake > .3) { A.col(A.CAUTION, 1); if (A.inside) V.text('BRAKE', -62, 34, 9.5, 0); else V.text('BRAKE', 8, 37, 9.5, 0); }
+    if (ctx.sys.flight?.state?.scraping) { redText(1); if (A.inside) V.text('SCRAPE', -14, ctx.ac.brake > .3 ? 48 : 34, 9.5, 1); else V.text('SCRAPE', 8, -46, 9.5, 0); }
   }
 
   // ---------------------------------------------------------------- bottom centre, where 9X and FLR sit: clock and lap, best under them
@@ -307,8 +307,27 @@ export function createHud(ctx, race) {
     if (role === A.HOSTILE) redText(a); else A.col(role, a); V.lw = A.lw * 1.25; V.text(s, 0, 0, size, .5); V.lw = A.lw;
   }
 
+  // lap and clock under the height block, in the helmet's rows
+  function lapInside(x, y, U) {
+    V.frame(x, y, U); A.col(A.BASE, .86); V.text('LAP', -1.22, -3.02, .42, 0);
+    if (P.attack) V.num(P.lap, 1.2, -3.02, .46, 1); else { V.num(P.laps, 1.2, -3.02, .46, 1); const w = digitsOf(P.laps) * ADV * .46; V.text('/', 1.2 - w - .16, -3.02, .46, .5); V.num(P.lap, 1.2 - w - .34, -3.02, .46, 1); }
+    A.col(A.BASE, 1); time(P.time, -1.22, -3.76, .46); put(layout.clock, x - 1.3 * U, y - 3.9 * U, x + 1.3 * U, y - 2.5 * U);
+  }
+
+  // from the cockpit the helmet draws its own speed and height blocks on the jet; the race layer keeps clear of them and puts the place under the speed block
+  function paintInside() {
+    const u = A.chaseU(), ty = A.HY - run.tapeTop * A.K, U = A.U, on = Number.isFinite(A.blockX);
+    none(layout.tape); none(layout.heading); none(layout.speed); none(layout.alt); none(layout.place); none(layout.jet);
+    if (on) {
+      const w = U / 20.7, x = A.blockX, y = A.blockY; // chase units at the helmet's text size
+      put(layout.speed, x - 1.35 * U, y - 3.2 * U, x + 1.35 * U, y + .7 * U); put(layout.alt, -x - 1.35 * U, y - 2.9 * U, -x + 1.35 * U, y + .7 * U);
+      place(w, -(x + 38 * w), y - .9 * U); lapInside(-x, y, U);
+    } else none(layout.clock);
+    split(u, ty); mark[2] = 0; gate(); tags(); countdown(u); calls();
+  }
+
   function paint(api) {
-    A = api;
+    A = api; if (A.inside) { paintInside(); return; }
     const u = A.chaseU(), xi = A.chaseX(u), yc = A.chaseY(u), ty = A.HY - run.tapeTop * A.K, tw = Math.min(118 * u, A.HX - 18 * A.K);
     // where the flight HUD has just drawn
     put(layout.tape, -tw, ty - 26 * u, tw, ty + 22 * u);

@@ -121,12 +121,12 @@ export function create(ctx) {
       o=vec4(x+(ign(gl_FragCoord.xy+5.588*mod(uFrame,64.))-.5)/1023.,1.);}`, uM);
 
   // --- edge cleanup, sharpening, symbology, eye effects
-  const uL = { ...U, tL: T(), uTx: V(2), uEye: V(4), uSymK: F(1.4), uKey: F(), uGlow: F() };
-  const mLast = fsMaterial(OUTV + `uniform sampler2D tL,tH;uniform vec2 uTx,uRes;uniform vec4 uEye;uniform float uSymK,uKey,uFrame,uGlow;` + COMMON + FIELD + `
+  const uL = { ...U, tL: T(), uTx: V(2), uEye: V(4), uSymK: F(1.4), uKey: F(), uGlow: F(), uCrisp: F() };
+  const mLast = fsMaterial(OUTV + `uniform sampler2D tL,tH;uniform vec2 uTx,uRes;uniform vec4 uEye;uniform float uSymK,uKey,uFrame,uGlow,uCrisp;` + COMMON + FIELD + `
     float Y(vec3 c){return dot(c,vec3(.299,.587,.114));}
     void main(){vec2 t=uTx;vec3 c=textureLod(tL,vUv,0.).rgb,n=textureLod(tL,vUv+vec2(0.,t.y),0.).rgb,s=textureLod(tL,vUv-vec2(0.,t.y),0.).rgb,e=textureLod(tL,vUv+vec2(t.x,0.),0.).rgb,w=textureLod(tL,vUv-vec2(t.x,0.),0.).rgb;
       float yc=Y(c),yn=Y(n),ys=Y(s),ye=Y(e),yw=Y(w),hi=max(yc,max(max(yn,ys),max(ye,yw))),lo=min(yc,min(min(yn,ys),min(ye,yw))),ct=hi-lo;
-      if(ct>max(.055,hi*.14)){ // blend along the local edge direction
+      if(uCrisp<.5&&ct>max(.055,hi*.14)){ // blend along the local edge direction
         vec2 g=vec2(ye-yw,yn-ys);vec2 d=vec2(-g.y,g.x);d/=max(min(abs(d.x),abs(d.y)),.0)+max(abs(d.x),abs(d.y))+1e-4;d*=1.6;
         vec3 a=.5*(textureLod(tL,vUv+d*t*.35,0.).rgb+textureLod(tL,vUv-d*t*.35,0.).rgb),b=.5*a+.25*(textureLod(tL,vUv+d*t,0.).rgb+textureLod(tL,vUv-d*t,0.).rgb);float yb=Y(b);c=yb<lo||yb>hi?a:b;}
       else{vec3 av=(n+s+e+w)*.25;c=clamp(c+(c-av)*.42,min(c,min(min(n,s),min(e,w)))-.012,max(c,max(max(n,s),max(e,w)))+.012);}
@@ -163,7 +163,8 @@ export function create(ctx) {
     nv += ((h.on && h.nightCam && ck ? 1 : 0) - nv) * (1 - Math.exp(-dt / .09)); uM.uNv.value = nv < .004 ? 0 : nv;
     const n = ctx.U.uNight.value; uM.uVid.value = h.brightness * h.strength * THREE.MathUtils.lerp(.92, .55, n); uL.uSymK.value = THREE.MathUtils.lerp(1.5, .95, n) * h.brightness * (1 + (.55 + .75 * n) * h.reveal); uL.uGlow.value = h.on && ck ? .0011 * n * h.brightness : 0; uL.uKey.value = Math.max(h.reveal, nv);
     // G tolerance: a suited pilot greys out after a couple of seconds above ~7.5 g, red-out below about -2 g
-    const g = ck && !ctx.paused ? a.g : 1; gLoad += (sm(g, 6.8, 10.6) - gLoad) * (1 - Math.exp(-dt / (g > 6.6 ? 1.6 : .7))); grey += (sm(gLoad, .15, .9) - grey) * (1 - Math.exp(-dt * 4)); tunnel = sm(gLoad, .35, 1) * .8; red += (sm(-g, 1.6, 3.5) * .6 - red) * (1 - Math.exp(-dt * 2));
+    const g = ck && !ctx.paused && ctx.game.mode !== 'run' ? a.g : 1; /* Run is an arcade race: nobody blacks out */ gLoad += (sm(g, 6.8, 10.6) - gLoad) * (1 - Math.exp(-dt / (g > 6.6 ? 1.6 : .7))); grey += (sm(gLoad, .15, .9) - grey) * (1 - Math.exp(-dt * 4)); tunnel = sm(gLoad, .35, 1) * .8; red += (sm(-g, 1.6, 3.5) * .6 - red) * (1 - Math.exp(-dt * 2));
+    uL.uCrisp.value = ck && ctx.sys.camera?.atGlass ? 1 : 0; // reading the display: its letters stay as drawn, the multisampling has the edges of the cockpit
     uL.uEye.value.set(ck ? grey : 0, ck ? tunnel : 0, Math.min(1, ctx.fade || 0), ck ? red : 0);
     // matrices (rotation only)
     const cc = ctx.cockpitCamera, wc = ctx.worldCamera, pm = cc.projectionMatrixInverse.elements; S.uProj.value.set(pm[0], pm[5], 1, 1);

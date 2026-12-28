@@ -45,7 +45,7 @@ async function page(sim, ctx, run) {
     hmd: json([ctx.hmd.field, ctx.hmd.reveal, ctx.hmd.designated, ctx.hmd.warnings]), tracks: json([ctx.tracks.length, ctx.waypoints.length, ctx.wpIndex]), weapons: json(ctx.weapons),
     input: json([ctx.input.ab, ctx.input.brake, ctx.input.bot, ctx.input.mouseFly]), ctx: json([ctx.chaseFov, ctx.paused, ctx.fade, id(ctx.ownWorld), ctx.expo ?? null]),
     cloudShadow: json([ctx.U.uCloudShadowTex && id(ctx.U.uCloudShadowTex.value), ctx.U.uCloudShadowTop?.value]),
-    settings: json(ctx.settings), storage: json(Object.keys(localStorage).filter(k => k !== 'through-the-jet.run').sort().map(k => [k, localStorage.getItem(k)])),
+    settings: json(ctx.settings), storage: json(Object.keys(localStorage).filter(k => k !== 'through-the-jet.run' && k !== 'jet.run.view').sort().map(k => [k, localStorage.getItem(k)])),
     testHook: !!sim.run,
   });
   const listeners = { n: 0 }, add = EventTarget.prototype.addEventListener, remove = EventTarget.prototype.removeEventListener;
@@ -97,7 +97,7 @@ async function page(sim, ctx, run) {
     fresh(); key('keydown', 'Escape'); key('keyup', 'Escape'); const t = sim.run.state().time; step(30); const held = sim.run.state();
     ctx.actions.pause(false); step(10); check('pause freezes the clock, resume runs it', held.state === 'paused' && held.time === t && sim.run.state().state === 'playing', [held.state, held.time, t]);
     ctx.actions.restart(); step(1); check('restart puts the jet before the line with the clock at 0', sim.run.state().time === 0 && ctx.sys.flight.state.s > sim.run.course.length - 1400, [sim.run.state().time, ctx.sys.flight.state.s]);
-    ctx.actions.toggleView(); ctx.actions.fire(); step(2); check('fjord actions are off in Run', ctx.view === 'chase', ctx.view);
+    ctx.actions.fire(); step(2); check('fjord actions are off in Run', ctx.view === 'chase' && !ctx.tracks.length, ctx.view); ctx.actions.toggleView(); step(2); check('Run: into the cockpit', ctx.view === 'cockpit', ctx.view); ctx.actions.toggleView(); step(2); check('Run: back outside', ctx.view === 'chase', ctx.view);
   }
 
   function lap() {

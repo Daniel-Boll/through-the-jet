@@ -73,7 +73,7 @@ export function createModes(ctx, { keep = [] } = {}) {
     for (const o of saved.children) if (!shared.has(o)) scene.remove(o);
     for (const o of m.objects) scene.add(o);
     Object.assign(S, m.slots);
-    for (const k of OFF) if (k in ctx.actions) ctx.actions[k] = NOOP;
+    for (const k of OFF) if (k in ctx.actions) ctx.actions[k] = m.actions[k] || NOOP;
     ctx.actions.restart = () => m.actions.restart(); ctx.actions.pause = (on = true) => m.actions.pause(on);
     ctx.view = 'chase'; Object.assign(ctx.env, m.env || {});
     if (m.camera) { wc.near = m.camera.near; wc.far = m.camera.far; wc.updateProjectionMatrix(); }
