@@ -73,7 +73,8 @@ async function page(sim, ctx, run) {
     a = fresh(); key('keydown', 'KeyS'); step(40); b = sim.run.state(); key('keyup', 'KeyS'); check('keys: S climbs', b.up > a.up + 5, b.up - a.up);
     a = fresh(); key('keydown', 'ShiftLeft'); step(60); b = sim.run.state(); key('keyup', 'ShiftLeft'); check('keys: hold Shift brakes', b.boost < .05 && b.speed < a.speed - 30, [b.boost, b.speed]);
     a = fresh(); key('keydown', 'KeyZ'); step(60); b = sim.run.state(); key('keyup', 'KeyZ'); check('keys: hold Z brakes', b.speed < a.speed - 30, b.speed);
-    step(90); check('keys: release restores full thrust', sim.run.state().boost > .95 && sim.run.state().speed > b.speed + 8, [sim.run.state().boost, b.speed, sim.run.state().speed]);
+    step(20); // hands off the jet flies straight on, so look before it meets the mountain
+    check('keys: release restores full thrust', sim.run.state().boost > .95 && sim.run.state().speed > b.speed + 5, [sim.run.state().boost, b.speed, sim.run.state().speed]);
 
     // the mouse steers under pointer lock (a drag only looks around), so fake the lock the browser would give on a click
     const lock = on => { if (on) Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => canvas }); else delete document.pointerLockElement; document.dispatchEvent(new Event('pointerlockchange')); };

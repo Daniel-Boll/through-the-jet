@@ -1,0 +1,9 @@
+// grind and off-course rules: canyon wall, three hands; open ground, 10/20/40 degrees off with hands off
+import { open } from './lib.mjs'; const { b, p, err } = await open(320, 200, '&q=low');
+const res = await p.evaluate(() => { const c = window.__ctx, r = window.__sim.run, co = r.course, F = co.frame(), rows = []; let ev = []; for (const n of ['run:crash', 'run:off']) c.on(n, () => ev.push(n)); r.follow(false);
+  const go = (s, frac, side, stick, name) => { r.race.start({ laps: 1 }); r.race.skip(); co.at(s, F); r.place({ s, speed: 450, up: 30, lat: side * F.halfW * frac }); ev = []; c.input.bot = { x: 0, y: 0, yaw: 0, up: 0, down: 0 }; let t = 0, touch = null, scr = 0, run = 0, best = 0, minV = 1e9;
+    for (; t < 3 && !ev.length; t += 1 / 60) { const st = r.state(); c.input.bot.x = stick(st, t, touch, side); window.__sim.step(1); const q = r.state(); run = q.scraping ? run + 1 / 60 : 0; best = Math.max(best, run); if (q.scraping) { scr += 1 / 60; if (touch === null) touch = t; } minV = Math.min(minV, c.ac.tas * 1.944); }
+    const e = r.state(); rows.push(`${name} s${s} side${side} touch=${touch === null ? '-' : touch.toFixed(2)} scraped=${scr.toFixed(2)} longest=${best.toFixed(2)} s_end=${e.s | 0} end=${t.toFixed(2)} ${ev[0] || 'alive'} lat=${e.lat | 0}/${F.halfW | 0} minkt=${minV | 0}`); };
+  for (const s of [16700, 17400, 18200]) for (const side of [-1, 1]) { go(s, .5, side, (q, t, k, d) => k === null ? d * .3 : d * .3, 'push'); go(s, .5, side, (q, t, k, d) => k === null ? d * .3 : 0, 'release'); go(s, .5, side, (q, t, k, d) => k === null ? d * .3 : (t - k > .25 && t - k < .5 ? -d : t - k < .25 ? d * .3 : 0), 'steer.25'); }
+  for (const s of [4700, 9500, 14400, 20700]) for (const T of [.25, .5, 1]) go(s, 0, 1, (q, t) => t < T ? 1 : 0, 'open turn ' + T);
+  return rows; }); console.log(res.join('\n')); if (err.length) console.log(err); await b.close();

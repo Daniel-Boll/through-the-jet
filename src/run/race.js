@@ -191,7 +191,7 @@ export function createRace(ctx, { course, flight, rivals, records }) {
     const v = ctx.ac.vel, speed = v ? Math.hypot(v.x, v.y, v.z) : 0, along = v && speed > 1 ? (v.x * frame.tan.x + v.z * frame.tan.z) / speed : 1;
     wrongFor = along < -.25 ? wrongFor + dt : 0; progress.wrongWay = wrongFor > .6;
     const lat = flight.state.lat ?? 0, up = ctx.ac.pos.y - frame.floor;
-    offFor = Math.abs(lat) > frame.halfW + 15 || up > frame.ceil - frame.floor + 25 ? offFor + dt : 0; progress.offCourse = offFor > .5;
+    offFor = Math.abs(lat) > frame.halfW || up > frame.ceil - frame.floor ? offFor + dt : 0; progress.offCourse = offFor > 0; // at once: the jet is put back soon after
   }
 
   ctx.on('run:crash', () => { if (ctx.game.mode === 'run' && ctx.game.state === 'playing') { say('CRASHED', 'bad', 1.6); sound('back'); } });

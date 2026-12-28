@@ -559,8 +559,8 @@ export function createCourse(seed = 1) {
   }
   mark('road', tun.s0 - 40, 0, [14, 0, tun.s0 - V(1100)], { name: 'Valley road', path: [[V(1100), -85], [V(1500), -40], [V(1900), 0], [tun.s0, 0]] });
   mark('road', V(18200), hw(V(18200)) + 40, [10, 0, 900], { path: [[V(17500), 230], [V(17900), 195], [V(18300), 210], [length - 4, 190]] });
-  // standalone red T-posts (no gate): two on the left snowbank before Gate 5, a pair in the canyon mouth
-  for (const [s, lat] of [[V(9200), -hw(V(9200)) * .55], [V(9390), -hw(V(9390)) * .45], [can.s0 + 70, -(hw(can.s0 + 70) - 6)], [can.s0 + 70, hw(can.s0 + 70) - 6]]) {
+  // standalone red T-posts (no gate): two on the left snowbank before Gate 5, a pair beside the canyon mouth, clear of the way in
+  for (const [s, lat] of [[V(9200), -hw(V(9200)) * .55], [V(9390), -hw(V(9390)) * .45], [can.s0 - 60, -(hw(can.s0 - 60) - 2)], [can.s0 - 60, hw(can.s0 - 60) - 2]]) {
     const m = mark('tpost', s, lat, [12, 34, 4], { solid: true }); posts.push(m);
   }
 

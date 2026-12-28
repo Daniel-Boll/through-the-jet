@@ -356,7 +356,7 @@ function fuzzCourse(label, course) {
     if (!ctx.ac.crashed) {
       probe.i = -1; probe.moved = false;
       collider.query(probe, p, out);
-      if ((out.hit && out.depth > 3.5) || out.off > 170) { escaped = true; break; }
+      if ((out.hit && out.depth > (out.what === 'tunnel' || out.what === 'wall' ? 14 : 3.5)) || out.off > 600) { escaped = true; break; }
       if (out.up < -2.5) { escaped = true; break; }
       if (flight.state.scraping) { scrapes++; maxBuffet = Math.max(maxBuffet, ctx.ac.buffet); }
     }

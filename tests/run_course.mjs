@@ -209,7 +209,7 @@ report('ice bridge at 31 m steps', through(arch.s, 12, arch.bottom + 4, 'arch', 
   const a = world(tun.s0 + 300, 0, 25, new THREE.Vector3()), b = world(tun.s0 + 330, 45, 25, new THREE.Vector3()), h = fly(a, b, 1 / 60, floorAt(tun.s0 + 300));
   c.at(tun.s0 + 320, f);
   check('tunnel wall: normal back to the axis', h && h.what === 'tunnel' && h.n.dot(f.right) < -.9, h && `${h.what} depth ${h.depth.toFixed(1)} into ${h.into.toFixed(2)}`);
-  for (const [name, s, dir, lat, up] of [['entry, beside the hole', tun.s0, 1, 36, 20], ['entry, over the hole', tun.s0, 1, 0, 56], ['exit, flown backwards', tun.s1, -1, -36, 20]]) {
+  for (const [name, s, dir, lat, up] of [['entry, beside the hole', tun.s0, 1, 41, 20], ['entry, over the hole', tun.s0, 1, 31, 51], ['exit, flown backwards', tun.s1, -1, -41, 20]]) {
     const m = world(s, lat, up, new THREE.Vector3()); c.at(s, f); const t = f.tan.clone().multiplyScalar(dir);
     const h = fly(m.clone().addScaledVector(t, -60), m.clone().addScaledVector(t, 60), 1 / 60, floorAt(s) - 8);
     check(`tunnel mouth ${name}: stops at the face`, h && h.what === 'portal' && h.n.dot(t) < -.9 && h.into > .9, h ? `${h.what} depth ${h.depth.toFixed(1)} into ${h.into.toFixed(2)}` : 'no hit');

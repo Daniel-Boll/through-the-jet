@@ -17,7 +17,7 @@
 import * as THREE from 'three';
 import { KIND } from './course.js';
 
-const BUCKET = 64, GRACE = 3; // m of portal collar that only scrapes
+const BUCKET = 64, GRACE = 3, COLLAR = 10; // m around the hole of a tunnel mouth that only scrape (the lining then takes the jet in), against head-on
 
 export function createCollider(course, ground, extra = []) {
   const { pos, tan, right, halfW, floor, ceil, kind } = course.samples, n = course.n, DS = course.DS, length = course.length;
@@ -165,7 +165,7 @@ export function createCollider(course, ground, extra = []) {
     const i = Math.round(sEnd / DS) % n, a = i * 3, t = -d0 / (d1 - d0), k = dir > 0 ? i : (i + n - 1) % n, R = halfW[k];
     const x = state.x + (p.x - state.x) * t - pos[a], y = state.y + (p.y - state.y) * t, z = state.z + (p.z - state.z) * t - pos[a + 2];
     const lat = x * right[a] + z * right[a + 2], v = y - (ceil[k] - R);
-    if (lat * lat + v * v <= (R + GRACE) * (R + GRACE) && y > floor[i] - GRACE) return;
+    if (lat * lat + v * v <= (R + COLLAR) * (R + COLLAR) && y > floor[i] - GRACE) return;
     out.hit = true; out.depth = d1 + .25; out.normal.set(-dir * tan[a], -dir * tan[a + 1], -dir * tan[a + 2]); out.what = 'portal'; out.side = lat < 0 ? -1 : 1;
   }
 

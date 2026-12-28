@@ -37,8 +37,10 @@ const TAU_TURN = 0.03;            // s the turn builds up and eases out
 const BANK_W = 11;                // rad/s critically damped bank spring (~0.4 s to settle)
 const BARREL_RATE = 430 * D;      // rad/s peak of a barrel roll (~1.1 s for the whole roll)
 const BARREL_R = 4.5;             // m radius of its corkscrew
-const OFF_TIME = 1.5, OFF_FAR = 150; // s and m beyond the edge of the course before the jet is put back on it
-const GRIND = 0.6;                // s along rock or ground without steering away from it that wrecks the jet
+const OFF_TIME = 1.5, OFF_FAR = 250, OFF_WARN = 0.9; // s and m beyond the edge of the course before the jet is put back on it, never sooner than OFF_WARN
+const GRIND = 0.6, RUB = 0.35;    // s along rock or ground with the stick let go that wrecks the jet; a player who is steering, but not away, has 1 / RUB times that
+const TOUCH = 6 * D;               // the most one contact turns a jet that is not steering away: walls do not fly it round a bend
+const LIP = 14;                   // m outside the lining of the tunnel or the canyon walls that only a jet clipping their mouth can be: it is eased in and slowed
 const DEEP = 6;                   // m inside a wall that only a jet coming in from beside the course can be
 const TAP = 0.22;                 // s a shorter press of roll is a barrel roll, a longer one rolls by hand
 const MAX_LAT_G = 440.0;          // m/s^2 arcade lateral limit: 42 deg/s left at 600 m/s
@@ -105,7 +107,7 @@ export function createFlight(ctx, course, collider) {
   const omegaV = new THREE.Vector3(), hitNorm = new THREE.Vector3(), sumPush = new THREE.Vector3();
   const tmp1 = new THREE.Vector3(), tmp2 = new THREE.Vector3();
   const qRot = new THREE.Quaternion(), m4 = new THREE.Matrix4();
-  const crashEvt = { pos: new THREE.Vector3() };
+  const crashEvt = { pos: new THREE.Vector3(), what: '', into: 0, depth: 0 };
 
   const frame = course.frame();
   const centre = collider.track();
@@ -117,7 +119,7 @@ export function createFlight(ctx, course, collider) {
   let aoa = 0, beta = 0;
   let aimLeadX = 0, aimLeadY = 0;
   let brakeS = 0, boostS = 1, longAccel = 0, turnMag = 0;
-  let acc = 0, dead = 0, scrapeT = 0, scrapeSide = 0, offT = 0, grindT = 0, freeing = false;
+  let acc = 0, dead = 0, scrapeT = 0, scrapeSide = 0, offT = 0, grindT = 0, freeing = false, touchLeft = TOUCH, clearT = 0;
   let lastSx = 0, lastSy = 0, lastRollIn = 0;
   let bodyPitchRate = 0, bodyYawRate = 0;
   let pressT = 0, pressDir = 0, rolled = 0, barrelTo = 0, barrelDir = 0, corkX = 0, corkY = 0, corkFrom = 0;
@@ -179,7 +181,7 @@ export function createFlight(ctx, course, collider) {
     aoa = 0; beta = 0;
     aimLeadX = 0; aimLeadY = 0;
     brakeS = 0; boostS = 1; longAccel = 0; turnMag = 0;
-    acc = 0; dead = 0; scrapeT = 0; scrapeSide = 0; offT = 0; grindT = 0;
+    acc = 0; dead = 0; scrapeT = 0; scrapeSide = 0; offT = 0; grindT = 0; touchLeft = TOUCH; clearT = 0;
     lastSx = lastSy = lastRollIn = 0;
     bodyPitchRate = bodyYawRate = 0;
     pressT = pressDir = rolled = barrelTo = barrelDir = corkX = corkY = 0; state.rolling = 0; omS.set(0, 0, 0); swing.set(0, 0, 0); swing0.set(0, 0, 0);
@@ -257,7 +259,7 @@ export function createFlight(ctx, course, collider) {
 
     // The edges of the course are open: the jet goes where it is pointed, and too far out it is put back on the line
     offT = out.off > 0 ? offT + h : 0;
-    if (flying && (offT > OFF_TIME || out.off > OFF_FAR)) { ctx.emit('run:off'); respawn(); return; }
+    if (flying && (offT > OFF_TIME || (out.off > OFF_FAR && offT > OFF_WARN))) { ctx.emit('run:off'); respawn(); return; }
     const open = flying || offT > 0;
     centre.open = open; for (let i = 0; i < tracks.length; i++) tracks[i].open = open;
 
@@ -442,7 +444,7 @@ export function createFlight(ctx, course, collider) {
       const isSolid = out.what === 'portal' || out.what === 'arch' || out.what === 'spire' || out.what === 'rock' || out.what === 'post' || out.what === 'obstacle';
       const isSoftWall = out.what === 'edge' || out.what === 'ceil';
       if (!isSoftWall) {
-        if ((isSolid && (vnInto > 0.36 || out.depth > 2.6)) || (!isSolid && (vnInto > 0.50 || out.depth > DEEP))) {
+        if ((isSolid && (vnInto > 0.36 || out.depth > 2.6)) || (!isSolid && (vnInto > 0.50 || out.depth > (out.what === 'tunnel' || out.what === 'wall' ? LIP : DEEP)))) {
           crashHit = true;
         }
       }
@@ -463,7 +465,7 @@ export function createFlight(ctx, course, collider) {
       if (vnInto > maxInto) maxInto = vnInto;
       const isSolid = out.what === 'portal' || out.what === 'arch' || out.what === 'spire' || out.what === 'rock' || out.what === 'post' || out.what === 'obstacle';
       const isSoftWall = out.what === 'edge' || out.what === 'ceil';
-      if (!isSoftWall && ((isSolid && (vnInto > 0.36 || out.depth > 2.6)) || (!isSolid && (vnInto > 0.50 || out.depth > DEEP)))) {
+      if (!isSoftWall && ((isSolid && (vnInto > 0.36 || out.depth > 2.6)) || (!isSolid && (vnInto > 0.50 || out.depth > (out.what === 'tunnel' || out.what === 'wall' ? LIP : DEEP))))) {
         crashHit = true;
       }
     }
@@ -472,7 +474,8 @@ export function createFlight(ctx, course, collider) {
 
     // Rock and ground forgive a brush, they do not carry the jet: sliding on along them without steering away ends in a crash
     if (maxDepth > 0) { buildPathBasis(Vdir, pathR, pathU); freeing = lastSx * hitNorm.dot(pathR) + lastSy * hitNorm.dot(pathU) > 0.15; }
-    grindT = scrapeT > 0 && !freeing ? grindT + h : Math.max(0, grindT - h * 0.5);
+    clearT = maxDepth > 0 ? 0 : clearT + h; if (clearT > 1) touchLeft = TOUCH;
+    grindT = scrapeT > 0 && !freeing ? grindT + h * (Math.abs(lastSx) > 0.15 || Math.abs(lastSy) > 0.15 ? RUB : 1) : Math.max(0, grindT - h * 0.5);
     if (maxDepth > 0 && grindT > GRIND) crashHit = true;
 
     if (maxDepth > 0) {
@@ -486,16 +489,21 @@ export function createFlight(ctx, course, collider) {
         state.boost = 0;
         state.scraping = false;
         state.side = 0;
-        crashEvt.pos.copy(eyeP);
+        crashEvt.pos.copy(eyeP); crashEvt.what = hitWhat; crashEvt.into = maxInto; crashEvt.depth = maxDepth;
         ctx.emit('run:crash', crashEvt);
         return;
       }
 
       // Scrape / glancing deflection: push cleanly out, bleed speed, deflect tangent, never stick
+      const push = sumPush.length(), caught = (hitWhat === 'tunnel' || hitWhat === 'wall') && push > 1.2; // clipped the mouth: eased in over a few steps
+      if (caught) { sumPush.multiplyScalar(1.2 / push); speed -= 260 * h * Math.min(push, LIP) / 4; }
       P.add(sumPush).addScaledVector(hitNorm, 0.15);
       const vn = Vdir.dot(hitNorm);
       if (vn < 0) {
-        Vdir.addScaledVector(hitNorm, -vn + 0.08).normalize();
+        // Steering away (or the finish fly-past) slides off along the surface. Without that the nose stays pointed into it.
+        let turn = -vn;
+        if (flying && !freeing) { turn = Math.min(turn, touchLeft); touchLeft -= turn; }
+        Vdir.addScaledVector(hitNorm, turn + (flying ? 0 : 0.08)).normalize();
         // Clamp pitch after deflection
         if (Math.abs(Vdir.y) > Math.sin(PITCH_LIMIT)) {
           const syLim = Math.sign(Vdir.y) * Math.sin(PITCH_LIMIT);
@@ -505,9 +513,7 @@ export function createFlight(ctx, course, collider) {
         }
       }
       // Dampen aim lead pushing into the wall so jet glides smoothly along it
-      omS.multiplyScalar(0.65);
-      aimLeadX *= 0.65;
-      aimLeadY *= 0.65;
+      if (!freeing) { omS.multiplyScalar(0.65); aimLeadX *= 0.65; aimLeadY *= 0.65; }
       if (hitWhat !== 'edge' && hitWhat !== 'ceil') {
         speed = Math.max(VMIN, speed - (75 + 95 * maxInto) * h);
         scrapeT = 0.20;
@@ -521,10 +527,8 @@ export function createFlight(ctx, course, collider) {
     // Final world-containment guard: guarantee pilot eye is strictly inside course bounds and finite
     for (let pass = 0; pass < 2; pass++) {
       collider.query(centre, eyeP, out);
-      if (!out.hit) break;
+      if (!out.hit || ((out.what === 'tunnel' || out.what === 'wall') && out.depth < LIP)) break;
       P.addScaledVector(out.normal, out.depth + 0.25);
-      const vn = Vdir.dot(out.normal);
-      if (vn < 0) Vdir.addScaledVector(out.normal, -vn + 0.12).normalize();
       V.copy(Vdir).multiplyScalar(speed);
       eyeFromCG(P, Q, eyeP);
     }
